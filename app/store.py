@@ -23,10 +23,12 @@ create table if not exists agents (
 # The agent tree. Command is the root; the built-in agents hang off it. Budgets count model calls:
 # a subagent's budget is taken out of its parent's, so a whole tree can never spend more than its root.
 MAX_DEPTH = 3
-MAX_CHILDREN = 6
+MAX_CHILDREN = 6  # subagents you (or an agent) create per agent; built-ins don't count
 BUILTINS = [
     ("command", None, "Command", "Coordinates the station. Spawn your own agents under it.", 200),
     ("reu-scanner", "command", "REU Scanner", "Finds and ranks NSF REU Sites", 50),
+    ("internship-finder", "command", "Internship Finder", "Finds open internships and ranks them for you", 50),
+    ("scholarship-finder", "command", "Scholarship Finder", "Ranks well-known scholarships for you", 30),
     ("reu-applier", "command", "REU Applier", "Drafts REU applications", 30),
     ("internship-applier", "command", "Internship Applier", "Drafts internship applications", 30),
     ("scholarship-applier", "command", "Scholarship Applier", "Drafts scholarship applications", 30),
@@ -85,7 +87,7 @@ class Store:
                 raise KeyError(parent_id)
             if p["depth"] + 1 > MAX_DEPTH:
                 raise BudgetError(f"Agents can only nest {MAX_DEPTH} levels deep.")
-            n = self.db.execute("select count(*) from agents where parent_id=?", (parent_id,)).fetchone()[0]
+            n = self.db.execute("select count(*) from agents where parent_id=? and kind='custom'", (parent_id,)).fetchone()[0]
             if n >= MAX_CHILDREN:
                 raise BudgetError(f"{p['name']} already has {MAX_CHILDREN} subagents.")
             if budget < 1 or budget > p["budget"] - p["used"]:
@@ -159,6 +161,16 @@ class Store:
             f"on conflict(id) do update set {','.join(f'{c}=excluded.{c}' for c in cols[1:])}",
             (*vals, now()),
         )
+
+    def prune_opportunities(self, source: str, keep_ids: list[str]) -> int:
+        """Drop listings from a source that are no longer found, unless you've drafted for them."""
+        marks = ",".join("?" * len(keep_ids)) or "''"
+        with self.lock:
+            cur = self.db.execute(
+                f"delete from opportunities where source=? and id not in ({marks}) "
+                "and id not in (select opportunity_id from drafts)", (source, *keep_ids))
+            self.db.commit()
+        return cur.rowcount
 
     def opportunity(self, oid: str):
         rows = self._rows("select * from opportunities where id=?", (oid,))

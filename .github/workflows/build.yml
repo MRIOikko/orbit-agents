@@ -29,6 +29,7 @@ jobs:
         run: >
           pyinstaller --noconfirm --onedir --noconsole --name orbit-backend
           --add-data "static;static"
+          --add-data "app/data;app/data"
           --add-data "profile.example.json;."
           --add-data "settings.env.example;."
           --collect-submodules uvicorn
