@@ -1,34 +1,38 @@
 # Orbit Agents
 
-A local space-station dashboard for your AI agents. Each room is an agent. The tabs show its tasks, outputs, review queue and log.
+A desktop app that finds research programs (NSF REUs) that fit you and helps you apply to REUs, internships and scholarships. Upload your resume, choose an AI model, and a small crew of agents does the searching and drafting. You review everything before anything is sent.
 
 | Agent | What it does |
 |---|---|
-| REU Scanner | Pulls every active NSF "REU Site" award from NSF's public Awards API and ranks them against your profile and resume. |
-| REU / Internship / Scholarship Appliers | Draft a tailored application packet (statement, short answers, checklist, missing info) into **Review**. |
+| REU Scanner | Pulls every active NSF "REU Site" from NSF's public Awards API and ranks them against your resume and profile. |
+| REU / Internship / Scholarship Appliers | Draft a tailored application packet (statement, short answers, checklist, what you still need to supply) into **Review**. |
 
-**Nothing is ever submitted automatically.** You edit and approve a draft, then submit it yourself on the program's site.
+**Nothing is submitted automatically.** You edit and approve each draft, then submit it yourself on the program's site.
+
+## Download
+
+Get the latest Windows installer from **[Releases](../../releases/latest)**.
 
 ## Install the desktop app (Windows)
 
 1. Open the repo's **Releases** page and download `Orbit Agents Setup x.y.z.exe`. Every push also builds the installer: see the **Actions** tab, then the latest run, then **Artifacts**.
 2. Run the installer. Windows SmartScreen may warn you because the app isn't code-signed. Click **More info**, then **Run anyway**.
-3. Open **Orbit Agents** from the Start menu. On first launch it creates `Documents\Orbit Agents`, which holds:
-   - `profile.json`: your profile, which every agent reads
-   - `resume.pdf`: your resume (put it here yourself)
-   - `settings.env`: which model to use
-   - `orbit.db` and `orbit.log`: your data and the troubleshooting log
-4. Edit your profile and model in the app's **Settings** tab, and use **Open data folder** to drop in your resume.
+3. Open **Orbit Agents** from the Start menu and go to **Settings**:
+   1. **Upload your resume (PDF).** The AI reads it and fills in your profile.
+   2. **Choose an AI model.** You can paste a Claude or OpenAI API key, or pick a free local model from Ollama.
+   3. **Check your profile.** Fix anything wrong and set your citizenship, since most REUs require US citizenship or permanent residency.
+
+Your files stay in `Documents\Orbit Agents` on your computer. The only exception is what the AI model you choose reads.
 
 Close the window, or press **Shut down**, to stop everything.
 
 ## Models
 
-Put one of these in `settings.env`, or set it in the Settings tab:
+Choose a model in the Settings tab. These are the matching `settings.env` values:
 
 | Provider | Settings |
 |---|---|
-| Claude (default) | `LLM_PROVIDER=anthropic`, `ANTHROPIC_API_KEY=...` (optional `LLM_MODEL`, default `claude-opus-5-5`) |
+| Claude | `LLM_PROVIDER=anthropic`, `ANTHROPIC_API_KEY=...` (optional `LLM_MODEL`, default `claude-opus-5-5`) |
 | OpenAI | `LLM_PROVIDER=openai`, `LLM_API_KEY=...`, `LLM_MODEL=gpt-5` |
 | Ollama (local, free) | `LLM_PROVIDER=openai`, `LLM_BASE_URL=http://localhost:11434/v1`, `LLM_MODEL=llama3.1` |
 | Gemini, OpenRouter, LM Studio | `LLM_PROVIDER=openai` + that service's OpenAI-compatible `LLM_BASE_URL`, key and model |

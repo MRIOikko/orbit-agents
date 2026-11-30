@@ -1,4 +1,6 @@
 """Orbit Agents: local dashboard + API. Run: uvicorn app.main:create_app --factory"""
+import base64
+import binascii
 import hashlib
 import json
 import os
@@ -9,7 +11,7 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
-from app import config
+from app import config, setup
 from app import llm as llm_mod
 from app.agents import applier, reu_scanner
 from app.profile import load_profile
@@ -32,9 +34,15 @@ class NewOpportunity(BaseModel):
     description: str = ""  # paste the posting + essay prompts here
 
 
-class Settings(BaseModel):
-    settings: str  # settings.env text
-    profile: str  # profile.json text
+class ModelChoice(BaseModel):
+    kind: str  # claude | openai | ollama | custom | none
+    model: str = ""
+    base_url: str = ""
+    api_key: str = ""  # blank keeps the saved key
+
+
+class Resume(BaseModel):
+    data: str  # base64 PDF
 
 
 class Decision(BaseModel):
@@ -75,6 +83,7 @@ def create_app(store: Store | None = None, llm: llm_mod.LLM | None = None, profi
         return {
             "model": {"provider": model().name, "model": model().model},
             "agents": [{**a, "status": "working" if a["id"] in busy else "idle"} for a in AGENTS],
+            "setup": {"model": model().enabled, "profile": (config.home() / "profile.json").exists()},
             "counts": {
                 "running": len(busy),
                 "review": len(s.drafts("pending")),
@@ -133,40 +142,72 @@ def create_app(store: Store | None = None, llm: llm_mod.LLM | None = None, profi
         s.log("review", f"Draft #{did} {d.status} by you")
         return s.draft(did)
 
+    def read_profile() -> dict:
+        path = config.home() / "profile.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        except json.JSONDecodeError:
+            data = {}
+        return data if isinstance(data, dict) else {}
+
+    def write_profile(data: dict):
+        (config.home() / "profile.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+    def reload_model():
+        config.load_settings(config.home() / "settings.env", override=True)
+        app.state.llm = llm_mod.from_env()
+
     @app.get("/api/settings")
     def get_settings():
         h = config.home()
+        return {"model": setup.model_settings(h / "settings.env"), "profile": read_profile(),
+                "home": str(h), "resume_found": (h / "resume.pdf").exists(), "active": f"{model().name}:{model().model}"}
 
-        def read(name):
-            return (h / name).read_text(encoding="utf-8") if (h / name).exists() else ""
-
+    @app.put("/api/settings/model")
+    def put_model(choice: ModelChoice):
         try:
-            data = json.loads(read("profile.json") or "{}")
-        except json.JSONDecodeError:
-            data = {}
-        resume = data.get("resume_path") if isinstance(data, dict) else None
-        resume = resume if isinstance(resume, str) and resume else "resume.pdf"
-        return {"settings": read("settings.env"), "profile": read("profile.json"), "home": str(h),
-                "resume": resume, "resume_found": (h / resume).exists()}
-
-    @app.put("/api/settings")
-    def put_settings(body: Settings):
-        try:
-            data = json.loads(body.profile)
-        except json.JSONDecodeError as e:
-            raise HTTPException(400, f"Profile is not valid JSON: {e}")
-        if not isinstance(data, dict):
-            raise HTTPException(400, "Profile must be a JSON object: { ... }")
-        provider = config.parse_settings(body.settings).get("LLM_PROVIDER", "anthropic").lower()
-        if provider not in ("anthropic", "openai", "none"):
-            raise HTTPException(400, f"LLM_PROVIDER must be anthropic, openai or none, not {provider}")
-        h = config.home()
-        (h / "settings.env").write_text(body.settings, encoding="utf-8")
-        (h / "profile.json").write_text(body.profile, encoding="utf-8")
-        config.load_settings(h / "settings.env", override=True)
-        app.state.llm = llm_mod.from_env()
-        s.log("station", f"Settings saved, model is now {model().name}:{model().model}")
+            setup.write_model_settings(config.home() / "settings.env", choice.kind, choice.model, choice.base_url, choice.api_key)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        reload_model()
+        s.log("station", f"Model set to {model().name}:{model().model}")
         return get_settings()
+
+    @app.put("/api/settings/profile")
+    def put_profile(profile: dict):
+        write_profile({**profile, "resume_path": "resume.pdf"})
+        return get_settings()
+
+    @app.get("/api/ollama-models")
+    def list_ollama(base_url: str = setup.OLLAMA_URL):
+        try:
+            return setup.ollama_models(base_url)
+        except OSError:
+            raise HTTPException(400, "Ollama isn't running. Start it, then try again.")
+
+    @app.post("/api/resume")
+    def upload_resume(body: Resume):
+        try:
+            data = base64.b64decode(body.data, validate=True)
+        except binascii.Error:
+            raise HTTPException(400, "Upload failed: the file didn't arrive intact.")
+        try:
+            path = setup.save_resume(config.home(), data)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        profile = {**read_profile(), "resume_path": "resume.pdf"}
+        analyzed, note = False, "Resume saved."
+        if model().enabled:
+            try:
+                profile = setup.analyze_resume(model(), path, profile)
+                analyzed, note = True, "Resume saved and analyzed. Check your profile below."
+            except Exception as e:  # keep the upload even if analysis fails
+                note = f"Resume saved, but the model couldn't analyze it: {e}"
+        else:
+            note = "Resume saved. Choose a model to have it analyzed."
+        write_profile(profile)
+        s.log("station", note)
+        return {**get_settings(), "analyzed": analyzed, "note": note}
 
     @app.post("/api/open-folder")
     def open_folder():

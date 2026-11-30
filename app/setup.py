@@ -1,0 +1,91 @@
+"""In-app setup: choosing a model, and turning an uploaded resume into a profile."""
+import json
+import urllib.request
+from pathlib import Path
+
+from app import config
+from app.llm import LLM, parse_json
+from app.profile import read_resume
+
+OLLAMA_URL = "http://localhost:11434/v1"
+KINDS = ("claude", "openai", "ollama", "custom", "none")
+
+
+def model_settings(path: Path) -> dict:
+    """settings.env -> what the Settings form shows. API keys are never sent back, only whether one is set."""
+    v = config.parse_settings(path.read_text(encoding="utf-8")) if path.exists() else {}
+    provider, base = v.get("LLM_PROVIDER", "anthropic").lower(), v.get("LLM_BASE_URL", "")
+    if provider == "none":
+        kind = "none"
+    elif provider == "anthropic":
+        kind = "claude"
+    elif not base:
+        kind = "openai"
+    else:
+        kind = "ollama" if ":11434" in base else "custom"
+    key = v.get("ANTHROPIC_API_KEY") if kind == "claude" else v.get("LLM_API_KEY")
+    return {"kind": kind, "model": v.get("LLM_MODEL", ""), "base_url": base, "has_key": bool(key)}
+
+
+def write_model_settings(path: Path, kind: str, model: str = "", base_url: str = "", api_key: str = ""):
+    """Form -> settings.env. A blank api_key keeps the saved one."""
+    if kind not in KINDS:
+        raise ValueError(f"Unknown model type: {kind}")
+    old = config.parse_settings(path.read_text(encoding="utf-8")) if path.exists() else {}
+    key_name = "ANTHROPIC_API_KEY" if kind == "claude" else "LLM_API_KEY"
+    api_key = api_key.strip() or old.get(key_name, "")
+    if kind in ("claude", "openai") and not api_key:
+        raise ValueError("This model needs an API key.")
+    if kind in ("ollama", "custom", "openai") and not model.strip():
+        raise ValueError("Pick a model name.")
+    if kind == "custom" and not base_url.strip():
+        raise ValueError("Enter the service's OpenAI-compatible URL.")
+    lines = {
+        "claude": {"LLM_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": api_key, "LLM_MODEL": model},
+        "openai": {"LLM_PROVIDER": "openai", "LLM_API_KEY": api_key, "LLM_MODEL": model},
+        "ollama": {"LLM_PROVIDER": "openai", "LLM_BASE_URL": base_url.strip() or OLLAMA_URL, "LLM_MODEL": model},
+        "custom": {"LLM_PROVIDER": "openai", "LLM_BASE_URL": base_url, "LLM_API_KEY": api_key, "LLM_MODEL": model},
+        "none": {"LLM_PROVIDER": "none"},
+    }[kind]
+    body = "\n".join(f"{k}={v.strip()}" for k, v in lines.items() if v and v.strip())
+    path.write_text("# Written by Orbit Agents. Change it in the app's Settings tab.\n" + body + "\n", encoding="utf-8")
+
+
+def ollama_models(base_url: str = OLLAMA_URL) -> list[str]:
+    root = base_url.rstrip("/").removesuffix("/v1")
+    with urllib.request.urlopen(f"{root}/api/tags", timeout=3) as r:
+        return sorted(m["name"] for m in json.load(r).get("models", []))
+
+
+PROFILE_SYSTEM = (
+    "Extract a student profile from this resume for matching them to research programs, internships and "
+    "scholarships. Use only what the resume says; use null or [] when it is not stated. Reply with ONLY a JSON object: "
+    '{"name": str, "school": str, "year": "Freshman|Sophomore|Junior|Senior|Graduate|null", "graduation": str, '
+    '"majors": [str], "gpa": number|null, "interests": [str], '
+    '"keywords": [8-15 short lowercase research/skill terms useful for matching, e.g. "machine learning", "robot"]}'
+)
+PROFILE_FIELDS = ("name", "school", "year", "graduation", "majors", "gpa", "interests", "keywords")
+
+
+def save_resume(home: Path, data: bytes) -> Path:
+    if not data.startswith(b"%PDF"):
+        raise ValueError("That file isn't a PDF.")
+    path = home / "resume.pdf"
+    path.write_bytes(data)
+    return path
+
+
+def analyze_resume(llm: LLM, resume_path: Path, profile: dict) -> dict:
+    """Fill the profile from the resume. Fields the resume doesn't cover (like citizenship) are kept."""
+    text = read_resume(str(resume_path))
+    if not text.strip():
+        raise ValueError("Couldn't read any text from that PDF. Is it a scanned image?")
+    found = parse_json(llm.complete(PROFILE_SYSTEM, text))
+    if not isinstance(found, dict):
+        raise ValueError("The model didn't return a profile.")
+    merged = dict(profile)
+    for k in PROFILE_FIELDS:
+        if found.get(k) not in (None, "", []):
+            merged[k] = found[k]
+    merged["resume_path"] = "resume.pdf"
+    return merged

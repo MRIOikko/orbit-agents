@@ -6,7 +6,7 @@ from pathlib import Path
 def load_profile(path: str = "profile.json") -> dict:
     p = Path(path)
     if not p.exists():
-        raise FileNotFoundError(f"{path} not found. Copy profile.example.json to profile.json and fill it in.")
+        raise FileNotFoundError("No profile yet. Open Settings and upload your resume first.")
     profile = json.loads(p.read_text(encoding="utf-8"))
     resume = profile.get("resume_path")
     if resume and Path(resume).exists():

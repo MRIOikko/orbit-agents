@@ -214,40 +214,92 @@ def test_load_settings_skips_comments_and_keeps_existing_env(tmp_path, monkeypat
     assert (os.environ["LLM_PROVIDER"], os.environ["LLM_MODEL"], os.environ["LLM_BASE_URL"]) == ("openai", "llama3.1", "http://mine/v1")
 
 
-def test_seed_copies_templates_once(tmp_path):
+def test_seed_starts_with_no_model_and_never_overwrites(tmp_path):
     from app import config
 
     config.seed(tmp_path)
-    assert (tmp_path / "profile.json").exists() and (tmp_path / "settings.env").exists()
-    (tmp_path / "profile.json").write_text("{\"name\": \"me\"}")
+    assert "LLM_PROVIDER=none" in (tmp_path / "settings.env").read_text()
+    assert not (tmp_path / "profile.json").exists()  # no fake profile for new users
+    (tmp_path / "settings.env").write_text("LLM_PROVIDER=openai")
     config.seed(tmp_path)
-    assert (tmp_path / "profile.json").read_text() == "{\"name\": \"me\"}"
+    assert (tmp_path / "settings.env").read_text() == "LLM_PROVIDER=openai"
 
 
-def test_saving_settings_switches_model_and_rejects_bad_input(tmp_path, monkeypatch):
-    for k in ("LLM_PROVIDER", "LLM_MODEL", "LLM_BASE_URL"):
+@pytest.fixture
+def setup_client(tmp_path, monkeypatch):
+    for k in ("LLM_PROVIDER", "LLM_MODEL", "LLM_BASE_URL", "LLM_API_KEY", "ANTHROPIC_API_KEY"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("ORBIT_HOME", str(tmp_path))
-    client = TestClient(create_app(Store(str(tmp_path / "e.db")), llm_mod.LLM(), lambda: PROFILE))
-    body = {"settings": "LLM_PROVIDER=openai\nLLM_MODEL=qwen2.5:14b\n", "profile": '{"name": "me"}'}
-    r = client.put("/api/settings", json=body)
-    assert r.status_code == 200 and r.json()["profile"] == '{"name": "me"}'
-    assert client.get("/api/state").json()["model"] == {"provider": "openai", "model": "qwen2.5:14b"}
-    assert (tmp_path / "settings.env").read_text() == body["settings"]
-
-    assert client.put("/api/settings", json={**body, "profile": "{broken"}).status_code == 400
-    assert client.put("/api/settings", json={**body, "settings": "LLM_PROVIDER=gpt"}).status_code == 400
-    assert (tmp_path / "settings.env").read_text() == body["settings"]  # bad saves change nothing
-
-    client.put("/api/settings", json={**body, "settings": "LLM_PROVIDER=none"})
-    assert "LLM_MODEL" not in os.environ  # removed keys don't linger
+    return TestClient(create_app(Store(str(tmp_path / "e.db")), llm_mod.LLM(), lambda: PROFILE))
 
 
-def test_changes_require_app_header_and_profile_must_be_object(tmp_path, monkeypatch):
+def test_model_form_round_trip_hides_key_and_keeps_it_when_blank(setup_client, tmp_path):
+    r = setup_client.put("/api/settings/model", json={"kind": "claude", "api_key": "sk-ant-secret"})
+    assert r.status_code == 200
+    assert r.json()["model"] == {"kind": "claude", "model": "", "base_url": "", "has_key": True}
+    assert "sk-ant-secret" not in r.text  # the key never comes back to the page
+    assert setup_client.get("/api/state").json()["model"]["provider"] == "anthropic"
+
+    setup_client.put("/api/settings/model", json={"kind": "claude", "model": "claude-sonnet-5-5"})  # blank key
+    assert "ANTHROPIC_API_KEY=sk-ant-secret" in (tmp_path / "settings.env").read_text()
+
+    r = setup_client.put("/api/settings/model", json={"kind": "ollama", "model": "llama3.1"})
+    assert r.json()["model"]["kind"] == "ollama"
+    assert setup_client.get("/api/state").json()["model"] == {"provider": "openai", "model": "llama3.1"}
+    assert "LLM_API_KEY" not in os.environ and "ANTHROPIC_API_KEY" not in os.environ  # old keys cleared
+
+
+@pytest.mark.parametrize("body", [
+    {"kind": "gpt"},
+    {"kind": "openai", "model": "gpt-5"},  # no key
+    {"kind": "ollama"},  # no model
+    {"kind": "custom", "model": "m", "api_key": "k"},  # no URL
+])
+def test_model_form_rejects_incomplete_choices(setup_client, tmp_path, body):
+    assert setup_client.put("/api/settings/model", json=body).status_code == 400
+    assert not (tmp_path / "settings.env").exists()
+
+
+def test_resume_upload_rejects_non_pdf(setup_client):
+    import base64
+
+    r = setup_client.post("/api/resume", json={"data": base64.b64encode(b"hello").decode()})
+    assert r.status_code == 400 and "PDF" in r.json()["detail"]
+    assert setup_client.post("/api/resume", json={"data": "%%%"}).status_code == 400
+
+
+def test_analyze_resume_fills_profile_but_keeps_what_resume_lacks(tmp_path, monkeypatch):
+    from app import setup
+
+    monkeypatch.setattr(setup, "read_resume", lambda p: "Jane Doe, Physics, Yale, robotics")
+    llm = FakeLLM(json.dumps({"name": "Jane Doe", "school": "Yale", "majors": ["Physics"], "gpa": None,
+                              "keywords": ["robot"], "citizenship": "made up"}))
+    out = setup.analyze_resume(llm, tmp_path / "resume.pdf", {"citizenship": "US citizen", "gpa": 3.9})
+    assert out["name"] == "Jane Doe" and out["keywords"] == ["robot"]
+    assert out["citizenship"] == "US citizen"  # never taken from the model
+    assert out["gpa"] == 3.9  # null from the model doesn't erase it
+    assert out["resume_path"] == "resume.pdf"
+
+
+def test_resume_upload_saves_and_analyzes(tmp_path, monkeypatch):
+    import base64
+
+    from app import setup
+
+    monkeypatch.setenv("ORBIT_HOME", str(tmp_path))
+    monkeypatch.setattr(setup, "read_resume", lambda p: "resume text")
+    llm = FakeLLM(json.dumps({"name": "Jane", "keywords": ["ml"]}))
+    client = TestClient(create_app(Store(str(tmp_path / "g.db")), llm, lambda: PROFILE))
+    r = client.post("/api/resume", json={"data": base64.b64encode(b"%PDF-1.7 fake").decode()})
+    assert r.status_code == 200 and r.json()["analyzed"] is True
+    assert r.json()["profile"]["name"] == "Jane"
+    assert (tmp_path / "resume.pdf").read_bytes() == b"%PDF-1.7 fake"
+
+
+def test_changes_require_app_header_and_bad_profile_file_is_tolerated(tmp_path, monkeypatch):
     monkeypatch.setenv("ORBIT_HOME", str(tmp_path))
     app = create_app(Store(str(tmp_path / "f.db")), llm_mod.LLM(), lambda: PROFILE, on_shutdown=lambda: None)
     assert _TestClient(app).post("/api/shutdown").status_code == 403  # e.g. a cross-site form post
     client = TestClient(app)
-    assert client.put("/api/settings", json={"settings": "", "profile": "[]"}).status_code == 400
-    (tmp_path / "profile.json").write_text("[]")
-    assert client.get("/api/settings").json()["resume"] == "resume.pdf"
+    (tmp_path / "profile.json").write_text("[]")  # hand-broken profile doesn't break Settings
+    assert client.get("/api/settings").json()["profile"] == {}
