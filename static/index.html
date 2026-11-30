@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbit Agents</title>
+<style>
+:root{--bg:#070d0b;--panel:#0c1714;--line:#1f3a31;--fg:#cfe8dc;--dim:#6f8f82;--acc:#5cf2a6;--warn:#f2c35c;--bad:#f26a5c;
+--r1:#17324a;--r2:#3a2a17;--r3:#2a2445;--r4:#3d1f36;--hub:#123a2b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;height:100vh;display:grid;grid-template-rows:auto 1fr auto}
+button{font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);padding:6px 12px;cursor:pointer}
+button:hover{border-color:var(--acc)}button.primary{background:#123a2b;border-color:var(--acc);color:var(--acc)}
+button:disabled{opacity:.4;cursor:default}
+button.review{background:#1f9d5c;border-color:#1f9d5c;color:#04140c;font-weight:bold}
+input,select,textarea{font:inherit;color:var(--fg);background:#050a08;border:1px solid var(--line);padding:6px;width:100%}
+textarea{min-height:220px;resize:vertical}
+header{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;padding:10px 16px;border-bottom:1px solid var(--line)}
+header h1{margin:0;font-size:15px;letter-spacing:.12em}header .sub{color:var(--dim);font-size:11px;letter-spacing:.1em}
+.stats{display:flex;gap:18px;color:var(--dim)}.stats b{color:var(--fg)}
+main{display:grid;grid-template-columns:240px 1fr;min-height:0}
+aside{border-right:1px solid var(--line);overflow:auto}
+aside h2,section h2{font-size:12px;letter-spacing:.12em;margin:0;padding:12px 14px;border-bottom:1px solid var(--line);font-weight:normal}
+.crew{display:flex;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);cursor:pointer}
+.crew.sel{background:#10221c;box-shadow:inset 3px 0 var(--acc)}.crew small{display:block;color:var(--dim)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--dim);flex:none}.dot.working{background:var(--acc);box-shadow:0 0 8px var(--acc)}
+section{overflow:auto;min-height:0}
+#map{width:100%;height:100%;display:block}
+.room rect.body{stroke:#2d5446;stroke-width:3}.room.sel rect.body{stroke:var(--acc)}
+.room text{fill:var(--fg);font-size:13px;letter-spacing:.1em}.room .lbl{fill:var(--dim);font-size:10px}
+.room{cursor:pointer}.pulse{animation:p 1.4s infinite}@keyframes p{50%{opacity:.25}}
+.station{display:flex;flex-direction:column;height:100%}.station svg{flex:1;min-height:0}
+.panel{background:var(--panel);border:1px solid var(--line);padding:12px;margin:0 16px 16px}
+.panel p{margin:4px 0 10px;color:var(--dim)}
+nav{display:flex;flex-wrap:wrap;gap:6px;padding:8px 16px;border-top:1px solid var(--line)}
+nav button.on{border-color:var(--acc);color:var(--acc)}
+.tab{padding:14px 16px}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-weight:normal}a{color:var(--acc)}
+.tag{font-size:11px;padding:1px 6px;border:1px solid var(--line)}.tag.done,.tag.approved{color:var(--acc)}.tag.failed,.tag.rejected{color:var(--bad)}.tag.running,.tag.pending{color:var(--warn)}
+.card{border:1px solid var(--line);padding:12px;margin-bottom:12px;background:var(--panel)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.muted{color:var(--dim)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.err{color:var(--bad)}
+@media (max-width:760px){main{grid-template-columns:1fr}aside{display:none}.grid2{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>ORBIT / AGENTS</h1><div class="sub">LOCAL STATION · DRAFT-ONLY · NOTHING SUBMITS WITHOUT YOU</div></div>
+  <div class="row"><div class="stats" id="stats"></div><button id="off">Shut down</button></div>
+</header>
+<main>
+  <aside><h2>CREW</h2><div id="crew"></div></aside>
+  <section id="view"></section>
+</main>
+<nav id="tabs"></nav>
+<script>
+const TABS=["Station","Tasks","Outputs","Review","Log","Settings"];
+const ROOMS={ // x,y,w,h,color for each agent room on the station map
+  "reu-scanner":[60,40,300,190,"--r1"],"reu-applier":[640,40,300,190,"--r2"],
+  "internship-applier":[60,370,300,190,"--r3"],"scholarship-applier":[640,370,300,190,"--r4"]};
+let S={tab:"Station",sel:"reu-scanner",state:null,data:{},kind:"",err:""};
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const api=async(p,o={})=>{const r=await fetch(p,{headers:{"Content-Type":"application/json","X-Orbit":"1"},...o});const j=await r.json();if(!r.ok)throw new Error(j.detail||r.statusText);return j};
+const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v);
+
+async function refresh(){
+  try{
+    S.state=await api("/api/state");
+    const [runs,opps,drafts,log]=await Promise.all(["/api/runs","/api/opportunities","/api/drafts","/api/log"].map(p=>api(p)));
+    S.data={runs,opps,drafts,log};
+  }catch(e){S.err=e.message}
+  render();
+}
+function render(){
+  const st=S.state;if(!st)return;
+  $("#stats").innerHTML=`<span>MODEL <b>${esc(st.model.provider)}${st.model.model?":"+esc(st.model.model):""}</b></span>
+    <span>WORKING <b>${st.counts.running}</b></span><span>REVIEW <b>${st.counts.review}</b></span><span>FOUND <b>${st.counts.opportunities}</b></span>`;
+  $("#crew").innerHTML=st.agents.map(a=>`<div class="crew ${a.id===S.sel?"sel":""}" data-a="${a.id}">
+    <span class="dot ${a.status}"></span><div>${esc(a.name)}<small>${esc(a.role)} · ${a.status}</small></div></div>`).join("");
+  document.querySelectorAll(".crew").forEach(el=>el.onclick=()=>{S.sel=el.dataset.a;S.tab="Station";render()});
+  $("#tabs").innerHTML=TABS.map((t,i)=>`<button class="${t===S.tab?"on":""}" data-t="${t}">0${i+1} / ${t.toUpperCase()}${t==="Review"?` [${st.counts.review}]`:""}</button>`).join("");
+  document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{S.tab=b.dataset.t;if(S.tab==="Settings")S.settings=null;render()});
+  const keep=document.activeElement&&document.activeElement.closest(".keep"); // don't clobber forms being edited
+  if((keep||S.tab==="Settings")&&S._lastTab===S.tab&&!S.force)return; // don't clobber edits
+  S.force=false;
+  S._lastTab=S.tab;
+  $("#view").innerHTML=({Station,Tasks,Outputs,Review,Log,Settings})[S.tab]()+(S.err?`<p class="err tab">${esc(S.err)}</p>`:"");
+  bind();
+}
+function station(){
+  const st=S.state,ag=Object.fromEntries(st.agents.map(a=>[a.id,a]));
+  const corr=(x1,y1,x2,y2)=>`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#1c2f28" stroke-width="26"/><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#2d5446" stroke-width="2" stroke-dasharray="6 8"/>`;
+  const room=(id)=>{const [x,y,w,h,c]=ROOMS[id],a=ag[id];return `<g class="room ${id===S.sel?"sel":""}" data-a="${id}">
+    <rect class="body" x="${x}" y="${y}" width="${w}" height="${h}" rx="18" fill="${css(c)}"/>
+    ${[0,1,2,3].map(i=>`<rect x="${x+20+i*68}" y="${y+18}" width="52" height="22" rx="3" fill="#0a1512" stroke="#2d5446"/>`).join("")}
+    <circle cx="${x+w/2}" cy="${y+h/2+8}" r="16" fill="#0a1512" stroke="#2d5446"/>
+    <circle cx="${x+w/2}" cy="${y+h/2+8}" r="5" fill="${a.status==="working"?css("--acc"):"#456"}" class="${a.status==="working"?"pulse":""}"/>
+    <text x="${x+16}" y="${y+h-34}">${esc(a.room.toUpperCase())}</text>
+    <text class="lbl" x="${x+16}" y="${y+h-16}">${esc(a.name)} · ${a.status}</text></g>`};
+  return `<svg id="map" viewBox="0 0 1000 600" preserveAspectRatio="xMidYMid meet">
+    ${corr(360,135,640,135)+corr(360,465,640,465)+corr(500,135,500,465)}
+    <g><rect x="400" y="230" width="200" height="140" rx="24" fill="${css("--hub")}" stroke="${css("--acc")}" stroke-width="3"/>
+    <circle cx="500" cy="292" r="34" fill="none" stroke="${css("--acc")}" stroke-width="2"/><circle cx="500" cy="292" r="12" fill="${css("--acc")}" opacity=".8"/>
+    <text x="500" y="352" text-anchor="middle" fill="${css("--fg")}" font-size="13" letter-spacing="2">COMMAND</text></g>
+    ${Object.keys(ROOMS).map(room).join("")}</svg>`;
+}
+function Station(){
+  const a=S.state.agents.find(a=>a.id===S.sel);
+  const opps=(S.data.opps||[]).filter(o=>o.kind===({"reu-scanner":"reu","reu-applier":"reu","internship-applier":"internship","scholarship-applier":"scholarship"})[a.id]);
+  const action=a.id==="reu-scanner"
+    ?`<button class="primary" data-act="scan" ${a.status==="working"?"disabled":""}>Run scan</button>`
+    :`<button class="primary" data-goto="Outputs" data-kind="${a.id.split("-")[0]}">Open ${opps.length} ${a.id.split("-")[0]} opportunities</button>`;
+  return `<div class="station">${station()}
+    <div class="panel"><b>${esc(a.name)}</b> <span class="tag ${a.status==="working"?"running":""}">${a.status}</span>
+    <p>${esc(a.role)}${a.id==="reu-scanner"?" from NSF's public Awards API, then ranks them against your profile.":". Drafts go to Review; you approve and submit them yourself."}</p>
+    <div class="row">${action}<button data-goto="Review">Review queue</button></div></div></div>`;
+}
+function Tasks(){
+  return `<div class="tab"><table><tr><th>#</th><th>Agent</th><th>Task</th><th>Status</th><th>Result</th><th>Started</th></tr>
+  ${(S.data.runs||[]).map(r=>`<tr><td>${r.id}</td><td>${esc(r.agent)}</td><td>${esc(r.title)}</td><td><span class="tag ${r.status}">${r.status}</span></td><td>${esc(r.summary)}</td><td class="muted">${esc(r.started)}</td></tr>`).join("")||"<tr><td colspan=6 class=muted>No tasks yet. Open the Station tab and run the REU Scanner.</td></tr>"}</table></div>`;
+}
+function Outputs(){
+  const opps=(S.data.opps||[]).filter(o=>!S.kind||o.kind===S.kind);
+  return `<div class="tab">
+  <div class="row" style="margin-bottom:12px">${["","reu","internship","scholarship"].map(k=>`<button class="${S.kind===k?"primary":""}" data-kind="${k}">${k||"all"}</button>`).join("")}</div>
+  <details class="card keep"><summary>Add an internship or scholarship (paste the posting and essay prompts)</summary>
+    <form id="add" class="grid2" style="margin-top:10px">
+      <select name="kind"><option>internship</option><option>scholarship</option><option>reu</option></select>
+      <input name="title" placeholder="Title" required><input name="org" placeholder="Organization"><input name="url" placeholder="Application URL">
+      <input name="deadline" placeholder="Deadline"><span></span>
+      <textarea name="description" placeholder="Posting text, eligibility, essay prompts..." style="grid-column:1/-1;min-height:120px"></textarea>
+      <button class="primary" style="grid-column:1/-1">Add</button></form></details>
+  <table><tr><th>Fit</th><th>Opportunity</th><th>Why</th><th></th></tr>
+  ${opps.map(o=>`<tr><td>${o.score==null?"–":Math.round(o.score)}</td>
+    <td><a href="${esc(o.url)}" target="_blank" rel="noopener">${esc(o.title)}</a><div class="muted">${esc(o.org)} ${esc(o.location||"")} · ${o.kind}${o.deadline?" · due "+esc(o.deadline):""}</div></td>
+    <td class="muted">${esc(o.reason)}</td><td>${draftButton(o)}</td></tr>`).join("")||"<tr><td colspan=4 class=muted>Nothing yet.</td></tr>"}</table></div>`;
+}
+function draftButton(o){
+  const d=(S.data.drafts||[]).find(d=>d.opportunity_id===o.id&&d.status!=="rejected");
+  if(d)return d.status==="pending"?`<button class="review" data-goto="Review">Up for Review</button>`:`<button class="primary" data-goto="Review">Approved</button>`;
+  if((S.data.runs||[]).some(r=>r.status==="running"&&r.title==="Draft: "+o.title))return `<button disabled>Drafting…</button>`;
+  return `<button data-draft="${esc(o.id)}">Draft application</button>`;
+}
+function Review(){
+  const ds=S.data.drafts||[];
+  return `<div class="tab">${ds.map(d=>{const c=d.content||{};return `<div class="card ${d.status==="pending"?"keep":""}" data-d="${d.id}">
+    <div class="row"><b>#${d.id} ${esc(d.opp_title)}</b><span class="muted">${esc(d.opp_org)} · ${esc(d.agent)}</span><span class="tag ${d.status}">${d.status}</span></div>
+    ${d.status==="pending"?`<p class="muted">Edit anything, then approve. Approving does not submit; you submit on the program's site.</p>
+      <textarea data-f="statement">${esc(c.statement)}</textarea>`:`<p>${esc(c.statement).slice(0,400)}…</p>`}
+    ${(c.short_answers||[]).map(q=>`<p><b>${esc(q.question)}</b><br>${esc(q.answer)}</p>`).join("")}
+    ${c.checklist?.length?`<p><b>Checklist</b><br>${c.checklist.map(esc).join("<br>")}</p>`:""}
+    ${c.missing_info?.length?`<p class="err"><b>You need to supply</b><br>${c.missing_info.map(esc).join("<br>")}</p>`:""}
+    <div class="row">${d.status==="pending"?`<button class="primary" data-dec="approved">Approve</button><button data-dec="rejected">Reject</button>`:""}
+    ${d.opp_url?`<a href="${esc(d.opp_url)}" target="_blank" rel="noopener">Open application site</a>`:""}</div></div>`}).join("")||"<p class=muted>No drafts yet. In Outputs, press Draft application on an opportunity.</p>"}</div>`;
+}
+function Settings(){
+  const c=S.settings;
+  if(!c){api("/api/settings").then(r=>{S.settings=r;S.force=true;render()}).catch(e=>{S.err=e.message;S.force=true;render()});return `<p class="tab muted">Loading…</p>`}
+  return `<div class="tab"><div class="card">
+    <p class="muted">Your files live in <b>${esc(c.home)}</b>. Resume: ${esc(c.resume)} ${c.resume_found?'<span class="tag done">found</span>':'<span class="tag failed">missing, put it in that folder</span>'}</p>
+    <div class="row" style="margin-bottom:12px"><button data-open>Open data folder</button></div>
+    <div class="grid2"><div><b>Model (settings.env)</b><textarea id="set-env" spellcheck="false" style="min-height:380px">${esc(c.settings)}</textarea></div>
+    <div><b>Profile (profile.json)</b><textarea id="set-profile" spellcheck="false" style="min-height:380px">${esc(c.profile)}</textarea></div></div>
+    <div class="row" style="margin-top:10px"><button class="primary" data-save>Save</button><span class="muted" id="saved"></span></div></div></div>`;
+}
+function Log(){
+  return `<div class="tab"><table>${(S.data.log||[]).map(l=>`<tr><td class="muted">${esc(l.ts)}</td><td>${esc(l.agent)}</td><td>${esc(l.msg)}</td></tr>`).join("")||"<tr><td class=muted>Empty.</td></tr>"}</table></div>`;
+}
+const act=async f=>{S.err="";try{await f()}catch(e){S.err=e.message}refresh()};
+function bind(){
+  const save=document.querySelector("[data-save]");
+  if(save)save.onclick=async()=>{S.err="";try{S.settings=await api("/api/settings",{method:"PUT",body:JSON.stringify({settings:$("#set-env").value,profile:$("#set-profile").value})});$("#saved").textContent="Saved. The new model is active."}catch(e){$("#saved").textContent=e.message}refresh()};
+  const open=document.querySelector("[data-open]");
+  if(open)open.onclick=()=>api("/api/open-folder",{method:"POST"}).catch(e=>{$("#saved").textContent=e.message});
+  document.querySelectorAll(".room").forEach(g=>g.onclick=()=>{S.sel=g.dataset.a;render()});
+  document.querySelectorAll("[data-act=scan]").forEach(b=>b.onclick=()=>act(()=>api("/api/agents/reu-scanner/run",{method:"POST"})));
+  document.querySelectorAll("[data-goto]").forEach(b=>b.onclick=()=>{S.tab=b.dataset.goto;if(b.dataset.kind!=null)S.kind=b.dataset.kind;render()});
+  document.querySelectorAll("[data-kind]:not([data-goto])").forEach(b=>b.onclick=()=>{S.kind=b.dataset.kind;render()});
+  document.querySelectorAll("[data-draft]").forEach(b=>b.onclick=()=>{b.disabled=true;b.textContent="Drafting…";act(()=>api(`/api/opportunities/${encodeURIComponent(b.dataset.draft)}/draft`,{method:"POST"}))});
+  const f=$("#add");if(f)f.onsubmit=e=>{e.preventDefault();act(()=>api("/api/opportunities",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(f)))}))};
+  document.querySelectorAll("[data-dec]").forEach(b=>b.onclick=()=>{const card=b.closest("[data-d]"),d=S.data.drafts.find(x=>x.id==card.dataset.d);
+    const content={...d.content,statement:card.querySelector("[data-f=statement]").value};
+    act(()=>api(`/api/drafts/${d.id}/decision`,{method:"POST",body:JSON.stringify({status:b.dataset.dec,content})}))});
+}
+$("#off").onclick=async()=>{if(!confirm("Shut down Orbit Agents?"))return;
+  try{await api("/api/shutdown",{method:"POST"})}catch(e){S.err=e.message;return render()}
+  clearInterval(timer);document.body.innerHTML='<p style="padding:40px">Station offline. You can close this tab.</p>'};
+refresh();const timer=setInterval(refresh,4000);
+</script>
+</body>
+</html>

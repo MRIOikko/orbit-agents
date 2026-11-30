@@ -1,0 +1,33 @@
+{
+  "name": "orbit-agents",
+  "productName": "Orbit Agents",
+  "version": "0.1.0",
+  "description": "Desktop station for your AI agents",
+  "main": "main.js",
+  "author": "MRIOikko",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.3.2",
+    "electron-builder": "26.18.1"
+  },
+  "build": {
+    "appId": "com.mrioikko.orbitagents",
+    "productName": "Orbit Agents",
+    "directories": { "output": "release", "buildResources": "build" },
+    "files": ["main.js", "loading.html", "build/icon.png"],
+    "extraResources": [{ "from": "../dist/orbit-backend", "to": "backend" }],
+    "win": { "target": "nsis", "icon": "build/icon.png" },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Orbit Agents"
+    }
+  }
+}
