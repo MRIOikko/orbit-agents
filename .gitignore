@@ -1,0 +1,13 @@
+profile.json
+resume.*
+*.db
+.env
+__pycache__/
+.venv/
+settings.env
+orbit.log
+OrbitAgents.exe
+*.spec
+dist/
+desktop/node_modules/
+desktop/release/

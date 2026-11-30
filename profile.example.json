@@ -1,0 +1,13 @@
+{
+  "name": "Your Name",
+  "email": "you@example.com",
+  "school": "Your University",
+  "year": "Freshman",
+  "graduation": "May 2029",
+  "majors": ["Computer Science", "Mathematics"],
+  "citizenship": "US citizen",
+  "gpa": null,
+  "interests": ["machine learning", "robotics"],
+  "keywords": ["machine learning", "robotics", "computer science"],
+  "resume_path": "resume.pdf"
+}
