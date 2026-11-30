@@ -7,6 +7,8 @@ A desktop app that finds research programs (NSF REUs) that fit you and helps you
 | REU Scanner | Pulls every active NSF "REU Site" from NSF's public Awards API and ranks them against your resume and profile. |
 | REU / Internship / Scholarship Appliers | Draft a tailored application packet (statement, short answers, checklist, what you still need to supply) into **Review**. |
 
+| Your agents | Agents you create. Give one a task and it answers, or splits the task across subagents it creates, then combines their results. |
+
 **Nothing is submitted automatically.** You edit and approve each draft, then submit it yourself on the program's site.
 
 ## Download
@@ -41,6 +43,27 @@ Choose a model in the Settings tab. These are the matching `settings.env` values
 ## Using it
 
 Select **REU Scanner** and press **Run scan**. Results appear in **Outputs**. Press **Draft application** on a result, and the draft goes to **Review**. The button then turns green and reads **Up for Review**. To add internships or scholarships, go to Outputs → Add and paste in the posting and its essay prompts.
+
+## Your agent tree
+
+The **Station** tab shows every agent as a node in a graph, like Obsidian's graph view. Drag nodes, scroll to zoom, drag the background to pan, and click a node to open it. From a node's panel you can:
+
+- **Add a subagent** with a name, a role, optional instructions, a model and a budget.
+- **Give it a task.** The agent answers, or splits the work across up to 4 subagents and combines their results.
+
+Limits keep the tree from growing forever. Agents nest at most 3 levels deep, each agent has at most 6 subagents, and each one has a **budget** of model calls. A subagent's budget comes out of its parent's, and removing an agent returns what it didn't spend.
+
+Each agent can use its own model, written as `provider:model`. Leave it blank to use the model from Settings.
+
+| Model | Cost | Key |
+|---|---|---|
+| `ollama:llama3.1` | Free, runs on your computer | none |
+| `groq:llama-3.3-70b-versatile` | Free tier | Settings → Free model keys |
+| `gemini:gemini-2.5-flash` | Free tier | Settings → Free model keys |
+| `openrouter:meta-llama/llama-3.3-70b-instruct:free` | Free models | Settings → Free model keys |
+| `claude:claude-opus-5-5`, `openai:gpt-5` | Paid | Claude key in Settings, or the OpenAI key field |
+
+Agents only think and write. They have no tools that browse, buy, send or submit anything.
 
 ## Development
 

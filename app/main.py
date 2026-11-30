@@ -13,16 +13,10 @@ from pydantic import BaseModel
 
 from app import config, setup
 from app import llm as llm_mod
-from app.agents import applier, reu_scanner
+from app.agents import applier, custom, reu_scanner
 from app.profile import load_profile
-from app.store import Store
+from app.store import BudgetError, Store
 
-AGENTS = [
-    {"id": "reu-scanner", "name": "REU Scanner", "room": "Research", "role": "Finds and ranks NSF REU Sites"},
-    {"id": "reu-applier", "name": "REU Applier", "room": "REU Bay", "role": "Drafts REU applications"},
-    {"id": "internship-applier", "name": "Internship Applier", "room": "Internships", "role": "Drafts internship applications"},
-    {"id": "scholarship-applier", "name": "Scholarship Applier", "room": "Scholarships", "role": "Drafts scholarship applications"},
-]
 
 
 class NewOpportunity(BaseModel):
@@ -32,6 +26,23 @@ class NewOpportunity(BaseModel):
     url: str = ""
     deadline: str = ""
     description: str = ""  # paste the posting + essay prompts here
+
+
+class NewAgent(BaseModel):
+    parent_id: str
+    name: str
+    role: str = ""
+    instructions: str = ""
+    model: str = ""  # "provider:model", blank = default
+    budget: int = 10  # model calls, taken from the parent's budget
+
+
+class Task(BaseModel):
+    task: str
+
+
+class ProviderKeys(BaseModel):
+    keys: dict[str, str]
 
 
 class ModelChoice(BaseModel):
@@ -48,6 +59,14 @@ class Resume(BaseModel):
 class Decision(BaseModel):
     status: str  # approved | rejected
     content: dict | None = None  # your edited draft
+
+
+def run_quietly(*args):
+    """Background agent task. Failures are already recorded on the run and in the log."""
+    try:
+        custom.run(*args)
+    except Exception:
+        pass
 
 
 def create_app(store: Store | None = None, llm: llm_mod.LLM | None = None, profile_loader=load_profile, on_shutdown=None) -> FastAPI:
@@ -82,7 +101,7 @@ def create_app(store: Store | None = None, llm: llm_mod.LLM | None = None, profi
         busy = {r["agent"] for r in runs if r["status"] == "running"}
         return {
             "model": {"provider": model().name, "model": model().model},
-            "agents": [{**a, "status": "working" if a["id"] in busy else "idle"} for a in AGENTS],
+            "agents": [{**a, "status": "working" if a["id"] in busy else "idle"} for a in s.agents()],
             "setup": {"model": model().enabled, "profile": (config.home() / "profile.json").exists()},
             "counts": {
                 "running": len(busy),
@@ -92,8 +111,8 @@ def create_app(store: Store | None = None, llm: llm_mod.LLM | None = None, profi
         }
 
     @app.get("/api/runs")
-    def runs():
-        return s.runs()
+    def runs(agent: str | None = None):
+        return s.runs(agent=agent)
 
     @app.get("/api/opportunities")
     def opportunities(kind: str | None = None):
@@ -104,13 +123,46 @@ def create_app(store: Store | None = None, llm: llm_mod.LLM | None = None, profi
         return s.drafts(status)
 
     @app.get("/api/log")
-    def log():
-        return s.logs()
+    def log(agent: str | None = None):
+        return s.logs(agent=agent)
 
-    @app.post("/api/agents/reu-scanner/run")
-    def run_scanner(bg: BackgroundTasks):
-        p = profile()
-        bg.add_task(reu_scanner.run, s, model(), p)
+    @app.post("/api/agents")
+    def spawn_agent(a: NewAgent):
+        if a.model:
+            try:
+                llm_mod.for_spec(a.model, model())
+            except ValueError as e:
+                raise HTTPException(400, str(e))
+        try:
+            child = s.spawn(a.parent_id, a.name, a.role, a.instructions, a.model, a.budget)
+        except KeyError:
+            raise HTTPException(404, "No such parent agent")
+        except BudgetError as e:
+            raise HTTPException(400, str(e))
+        s.log(a.parent_id, f"Spawned subagent {child['name']}")
+        return child
+
+    @app.delete("/api/agents/{aid}")
+    def delete_agent(aid: str):
+        try:
+            s.delete_agent(aid)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"deleted": aid}
+
+    @app.post("/api/agents/{aid}/run")
+    def run_agent(aid: str, bg: BackgroundTasks, t: Task | None = None):
+        a = s.agent(aid)
+        if not a:
+            raise HTTPException(404, "No such agent")
+        if aid == "reu-scanner":
+            bg.add_task(reu_scanner.run, s, model(), profile())
+            return {"started": True}
+        if a["kind"] != "custom":
+            raise HTTPException(400, "This agent works from the Outputs tab.")
+        if not t or not t.task.strip():
+            raise HTTPException(400, "Give the agent a task.")
+        bg.add_task(run_quietly, s, model(), aid, t.task)
         return {"started": True}
 
     @app.post("/api/opportunities")
@@ -161,7 +213,8 @@ def create_app(store: Store | None = None, llm: llm_mod.LLM | None = None, profi
     def get_settings():
         h = config.home()
         return {"model": setup.model_settings(h / "settings.env"), "profile": read_profile(),
-                "home": str(h), "resume_found": (h / "resume.pdf").exists(), "active": f"{model().name}:{model().model}"}
+                "home": str(h), "resume_found": (h / "resume.pdf").exists(), "active": f"{model().name}:{model().model}",
+                "keys": setup.provider_keys_set(h / "settings.env")}
 
     @app.put("/api/settings/model")
     def put_model(choice: ModelChoice):
@@ -176,6 +229,15 @@ def create_app(store: Store | None = None, llm: llm_mod.LLM | None = None, profi
     @app.put("/api/settings/profile")
     def put_profile(profile: dict):
         write_profile({**profile, "resume_path": "resume.pdf"})
+        return get_settings()
+
+    @app.put("/api/settings/keys")
+    def put_keys(body: ProviderKeys):
+        try:
+            setup.write_provider_keys(config.home() / "settings.env", body.keys)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        reload_model()
         return get_settings()
 
     @app.get("/api/ollama-models")
