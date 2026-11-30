@@ -42,6 +42,7 @@ th{color:var(--dim);font-weight:normal}a{color:var(--acc)}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.muted{color:var(--dim)}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .err{color:var(--bad)}
+.settings h3{margin:0 0 8px;font-size:13px;letter-spacing:.1em}.settings label{display:block;margin:8px 0;color:var(--dim)}.settings label input,.settings label select{margin-top:4px;color:var(--fg)}.settings .card{max-width:860px}code{color:var(--acc)}
 @media (max-width:760px){main{grid-template-columns:1fr}aside{display:none}.grid2{grid-template-columns:1fr}}
 </style>
 </head>
@@ -113,7 +114,9 @@ function Station(){
   const action=a.id==="reu-scanner"
     ?`<button class="primary" data-act="scan" ${a.status==="working"?"disabled":""}>Run scan</button>`
     :`<button class="primary" data-goto="Outputs" data-kind="${a.id.split("-")[0]}">Open ${opps.length} ${a.id.split("-")[0]} opportunities</button>`;
-  return `<div class="station">${station()}
+  const su=S.state.setup,todo=[!su.profile&&"upload your resume",!su.model&&"choose an AI model"].filter(Boolean);
+  const banner=todo.length?`<div class="panel" style="border-color:var(--warn)"><b>Welcome aboard.</b> To get started, ${todo.join(" and ")} in Settings. <button class="primary" data-goto="Settings">Open Settings</button></div>`:"";
+  return `<div class="station">${banner}${station()}
     <div class="panel"><b>${esc(a.name)}</b> <span class="tag ${a.status==="working"?"running":""}">${a.status}</span>
     <p>${esc(a.role)}${a.id==="reu-scanner"?" from NSF's public Awards API, then ranks them against your profile.":". Drafts go to Review; you approve and submit them yourself."}</p>
     <div class="row">${action}<button data-goto="Review">Review queue</button></div></div></div>`;
@@ -156,28 +159,65 @@ function Review(){
     <div class="row">${d.status==="pending"?`<button class="primary" data-dec="approved">Approve</button><button data-dec="rejected">Reject</button>`:""}
     ${d.opp_url?`<a href="${esc(d.opp_url)}" target="_blank" rel="noopener">Open application site</a>`:""}</div></div>`}).join("")||"<p class=muted>No drafts yet. In Outputs, press Draft application on an opportunity.</p>"}</div>`;
 }
+const KINDS={claude:"Claude (API key)",openai:"OpenAI (API key)",ollama:"Ollama (free, runs on your computer)",custom:"Other OpenAI-compatible service",none:"No model (keyword matching only)"};
 function Settings(){
   const c=S.settings;
-  if(!c){api("/api/settings").then(r=>{S.settings=r;S.force=true;render()}).catch(e=>{S.err=e.message;S.force=true;render()});return `<p class="tab muted">Loading…</p>`}
-  return `<div class="tab"><div class="card">
-    <p class="muted">Your files live in <b>${esc(c.home)}</b>. Resume: ${esc(c.resume)} ${c.resume_found?'<span class="tag done">found</span>':'<span class="tag failed">missing, put it in that folder</span>'}</p>
-    <div class="row" style="margin-bottom:12px"><button data-open>Open data folder</button></div>
-    <div class="grid2"><div><b>Model (settings.env)</b><textarea id="set-env" spellcheck="false" style="min-height:380px">${esc(c.settings)}</textarea></div>
-    <div><b>Profile (profile.json)</b><textarea id="set-profile" spellcheck="false" style="min-height:380px">${esc(c.profile)}</textarea></div></div>
-    <div class="row" style="margin-top:10px"><button class="primary" data-save>Save</button><span class="muted" id="saved"></span></div></div></div>`;
+  if(!c){api("/api/settings").then(r=>{S.settings=r;S.form={...r.model,api_key:""};S.force=true;render()}).catch(e=>{S.err=e.message;S.force=true;render()});return `<p class="tab muted">Loading…</p>`}
+  const f=S.form,p=c.profile,list=v=>esc((v||[]).join(", "));
+  const field=(k,label,type="text",ph="")=>`<label>${label}<input data-m="${k}" type="${type}" value="${esc(f[k])}" placeholder="${esc(ph)}"></label>`;
+  const modelFields={
+    claude:field("api_key","API key"+(f.has_key?" (saved; leave blank to keep)":""),"password","sk-ant-...")+field("model","Model (optional)","text","claude-opus-5-5")+`<p class="muted">Get a key at <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>.</p>`,
+    openai:field("api_key","API key"+(f.has_key?" (saved; leave blank to keep)":""),"password","sk-...")+field("model","Model","text","gpt-5"),
+    ollama:`<label>Model <div class="row"><select data-m="model" style="flex:1">${[...new Set([f.model,...(S.ollama||[])].filter(Boolean))].map(m=>`<option ${m===f.model?"selected":""}>${esc(m)}</option>`).join("")||"<option value=''>Press Find models</option>"}</select><button data-ollama>Find models</button></div></label>
+      <p class="muted">Install Ollama from <a href="https://ollama.com/download" target="_blank" rel="noopener">ollama.com</a>, then run <code>ollama pull llama3.1</code>. Bigger models write better applications.</p>`,
+    custom:field("base_url","Service URL","text","https://.../v1")+field("api_key","API key"+(f.has_key?" (saved; leave blank to keep)":""),"password")+field("model","Model"),
+    none:`<p class="muted">The REU Scanner still works and ranks by keywords. Drafting applications needs a model.</p>`};
+  return `<div class="tab settings">
+  <div class="card"><h3>1 · Your resume</h3>
+    <p>${c.resume_found?'<span class="tag done">uploaded</span> Upload again any time to replace it.':'Upload your resume as a PDF. The AI reads it to fill in your profile and to match you with programs.'}</p>
+    <div class="row"><button class="primary" data-upload>Upload resume (PDF)</button><input type="file" id="resume-file" accept="application/pdf,.pdf" hidden><span class="muted" id="resume-note">${esc(S.resumeNote||"")}</span></div></div>
+  <div class="card"><h3>2 · AI model</h3><p class="muted">Now using <b>${esc(c.active)}</b>.</p>
+    <label>Type<select data-m="kind">${Object.entries(KINDS).map(([k,v])=>`<option value="${k}" ${k===f.kind?"selected":""}>${v}</option>`).join("")}</select></label>
+    ${modelFields[f.kind]||""}
+    <div class="row"><button class="primary" data-save-model>Save model</button><span class="muted" id="model-note"></span></div></div>
+  <div class="card"><h3>3 · Your profile</h3><p class="muted">Filled in from your resume. Fix anything that's wrong; the agents rely on it.</p>
+    <form id="profile" class="grid2">
+      <label>Name<input name="name" value="${esc(p.name)}"></label><label>School<input name="school" value="${esc(p.school)}"></label>
+      <label>Year<select name="year">${["","Freshman","Sophomore","Junior","Senior","Graduate"].map(y=>`<option ${y===p.year?"selected":""}>${y}</option>`).join("")}</select></label>
+      <label>Graduation<input name="graduation" value="${esc(p.graduation)}" placeholder="May 2029"></label>
+      <label>Majors (comma separated)<input name="majors" value="${list(p.majors)}"></label><label>GPA (optional)<input name="gpa" value="${esc(p.gpa)}"></label>
+      <label>Citizenship<select name="citizenship">${["","US citizen","US permanent resident","International student"].map(y=>`<option ${y===p.citizenship?"selected":""}>${y}</option>`).join("")}</select></label><span class="muted">Most NSF REUs require US citizenship or permanent residency.</span>
+      <label style="grid-column:1/-1">Interests (comma separated)<input name="interests" value="${list(p.interests)}"></label>
+      <label style="grid-column:1/-1">Matching keywords (comma separated)<input name="keywords" value="${list(p.keywords)}"></label>
+      <div class="row" style="grid-column:1/-1"><button class="primary">Save profile</button><span class="muted" id="profile-note"></span></div></form></div>
+  <div class="card"><p class="muted">Your files are stored in <b>${esc(c.home)}</b> and never leave your computer, except what the AI model you choose reads.</p><button data-open>Open data folder</button></div></div>`;
 }
 function Log(){
   return `<div class="tab"><table>${(S.data.log||[]).map(l=>`<tr><td class="muted">${esc(l.ts)}</td><td>${esc(l.agent)}</td><td>${esc(l.msg)}</td></tr>`).join("")||"<tr><td class=muted>Empty.</td></tr>"}</table></div>`;
 }
 const act=async f=>{S.err="";try{await f()}catch(e){S.err=e.message}refresh()};
 function bind(){
-  const save=document.querySelector("[data-save]");
-  if(save)save.onclick=async()=>{S.err="";try{S.settings=await api("/api/settings",{method:"PUT",body:JSON.stringify({settings:$("#set-env").value,profile:$("#set-profile").value})});$("#saved").textContent="Saved. The new model is active."}catch(e){$("#saved").textContent=e.message}refresh()};
+  const set=(id,t)=>{const el=$(id);if(el)el.textContent=t};
+  document.querySelectorAll("[data-m]").forEach(el=>el.oninput=el.onchange=()=>{S.form[el.dataset.m]=el.value;if(el.dataset.m==="kind"){S.form.model="";S.form.base_url="";S.form.has_key=false;S.force=true;render()}});
+  const ol=document.querySelector("[data-ollama]");
+  if(ol)ol.onclick=async()=>{try{S.ollama=await api("/api/ollama-models");if(!S.form.model&&S.ollama[0])S.form.model=S.ollama[0];S.force=true;render();if(!S.ollama.length)set("#model-note","Ollama has no models yet. Run: ollama pull llama3.1")}catch(e){set("#model-note",e.message)}};
+  const sm=document.querySelector("[data-save-model]");
+  if(sm)sm.onclick=async()=>{try{const r=await api("/api/settings/model",{method:"PUT",body:JSON.stringify(S.form)});S.settings=r;S.form={...r.model,api_key:""};S.force=true;render();set("#model-note","Saved.");refresh()}catch(e){set("#model-note",e.message)}};
+  const up=document.querySelector("[data-upload]"),file=$("#resume-file");
+  if(up)up.onclick=()=>file.click();
+  if(file)file.onchange=async()=>{const fl=file.files[0];if(!fl)return;up.disabled=true;set("#resume-note","Uploading and analyzing… this can take a minute.");
+    try{const buf=new Uint8Array(await fl.arrayBuffer());let bin="";for(let i=0;i<buf.length;i+=32768)bin+=String.fromCharCode(...buf.subarray(i,i+32768));
+      const r=await api("/api/resume",{method:"POST",body:JSON.stringify({data:btoa(bin)})});S.settings=r;S.resumeNote=r.note;S.force=true;render();refresh()}
+    catch(e){up.disabled=false;set("#resume-note",e.message)}};
+  const pf=$("#profile");
+  if(pf)pf.onsubmit=async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(pf)),split=v=>v.split(",").map(x=>x.trim()).filter(Boolean);
+    const body={...S.settings.profile,...d,majors:split(d.majors),interests:split(d.interests),keywords:split(d.keywords),gpa:d.gpa===""?null:(isNaN(+d.gpa)?d.gpa:+d.gpa)};
+    try{S.settings=await api("/api/settings/profile",{method:"PUT",body:JSON.stringify(body)});set("#profile-note","Saved.");refresh()}catch(err){set("#profile-note",err.message)}};
   const open=document.querySelector("[data-open]");
-  if(open)open.onclick=()=>api("/api/open-folder",{method:"POST"}).catch(e=>{$("#saved").textContent=e.message});
+  if(open)open.onclick=()=>api("/api/open-folder",{method:"POST"}).catch(e=>alert(e.message));
   document.querySelectorAll(".room").forEach(g=>g.onclick=()=>{S.sel=g.dataset.a;render()});
   document.querySelectorAll("[data-act=scan]").forEach(b=>b.onclick=()=>act(()=>api("/api/agents/reu-scanner/run",{method:"POST"})));
-  document.querySelectorAll("[data-goto]").forEach(b=>b.onclick=()=>{S.tab=b.dataset.goto;if(b.dataset.kind!=null)S.kind=b.dataset.kind;render()});
+  document.querySelectorAll("[data-goto]").forEach(b=>b.onclick=()=>{S.tab=b.dataset.goto;if(S.tab==="Settings")S.settings=null;if(b.dataset.kind!=null)S.kind=b.dataset.kind;render()});
   document.querySelectorAll("[data-kind]:not([data-goto])").forEach(b=>b.onclick=()=>{S.kind=b.dataset.kind;render()});
   document.querySelectorAll("[data-draft]").forEach(b=>b.onclick=()=>{b.disabled=true;b.textContent="Drafting…";act(()=>api(`/api/opportunities/${encodeURIComponent(b.dataset.draft)}/draft`,{method:"POST"}))});
   const f=$("#add");if(f)f.onsubmit=e=>{e.preventDefault();act(()=>api("/api/opportunities",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(f)))}))};

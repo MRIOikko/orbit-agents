@@ -17,11 +17,10 @@ def home() -> Path:
 
 
 def seed(h: Path):
-    """First run: copy the templates so the app works and you have something to edit."""
+    """First run: start with no model chosen; the Settings tab walks you through the rest."""
     h.mkdir(parents=True, exist_ok=True)
-    for src, dst in (("profile.example.json", "profile.json"), ("settings.env.example", "settings.env")):
-        if not (h / dst).exists() and (BUNDLE / src).exists():
-            shutil.copy(BUNDLE / src, h / dst)
+    if not (h / "settings.env").exists() and (BUNDLE / "settings.env.example").exists():
+        shutil.copy(BUNDLE / "settings.env.example", h / "settings.env")
 
 
 def parse_settings(text: str) -> dict:
