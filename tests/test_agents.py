@@ -303,3 +303,163 @@ def test_changes_require_app_header_and_bad_profile_file_is_tolerated(tmp_path, 
     client = TestClient(app)
     (tmp_path / "profile.json").write_text("[]")  # hand-broken profile doesn't break Settings
     assert client.get("/api/settings").json()["profile"] == {}
+
+
+# --- agent tree ----------------------------------------------------------
+
+from app.agents import custom  # noqa: E402
+from app.store import MAX_DEPTH, BudgetError  # noqa: E402
+
+
+def test_builtins_form_the_first_nodes(store):
+    tree = {a["id"]: a["parent_id"] for a in store.agents()}
+    assert tree["command"] is None
+    assert {k for k, v in tree.items() if v == "command"} == {"reu-scanner", "reu-applier", "internship-applier", "scholarship-applier"}
+
+
+def test_spawn_takes_budget_from_parent_and_delete_returns_it(store):
+    before = store.agent("command")["used"]
+    child = store.spawn("command", "Stocks", "watch prices", "", "", 20)
+    assert child["depth"] == 1 and child["kind"] == "custom"
+    assert store.agent("command")["used"] == before + 20
+    store.delete_agent(child["id"])
+    assert store.agent("command")["used"] == before
+    with pytest.raises(ValueError):
+        store.delete_agent("reu-scanner")  # built-ins stay
+
+
+def test_spawn_enforces_depth_budget_and_child_limits(store):
+    a = store.spawn("command", "L1", "", "", "", 40)
+    b = store.spawn(a["id"], "L2", "", "", "", 20)
+    c = store.spawn(b["id"], "L3", "", "", "", 5)
+    assert c["depth"] == MAX_DEPTH
+    with pytest.raises(BudgetError):
+        store.spawn(c["id"], "L4", "", "", "", 1)  # too deep
+    with pytest.raises(BudgetError):
+        store.spawn(b["id"], "Greedy", "", "", "", 999)  # more than the parent has
+    for i in range(5):
+        store.spawn(a["id"], f"k{i}", "", "", "", 1)
+    with pytest.raises(BudgetError):
+        store.spawn(a["id"], "one too many", "", "", "", 1)
+
+
+def test_charge_stops_at_budget(store):
+    a = store.spawn("command", "Tiny", "", "", "", 2)
+    store.charge(a["id"])
+    store.charge(a["id"])
+    with pytest.raises(BudgetError):
+        store.charge(a["id"])
+
+
+def test_custom_agent_splits_into_subagents_and_combines(store):
+    def reply(prompt):
+        if "SUBAGENT RESULTS" in prompt:
+            return json.dumps({"result": "combined: " + ("A-done" in prompt and "B-done" in prompt and "yes" or "no")})
+        if prompt == "big task":
+            return json.dumps({"result": "plan", "subtasks": [{"name": "A", "task": "part a"}, {"name": "B", "task": "part b"}]})
+        return json.dumps({"result": {"part a": "A-done", "part b": "B-done"}[prompt], "subtasks": []})
+
+    boss = store.spawn("command", "Boss", "", "", "", 30)
+    assert custom.run(store, FakeLLM(reply), boss["id"], "big task") == "combined: yes"
+    kids = store.children(boss["id"])
+    assert sorted(k["name"] for k in kids) == ["A", "B"]
+    assert store.agent(boss["id"])["used"] <= 30  # never overspends
+    # the tree's total spend stays within the root's budget
+    spent = sum(a["used"] for a in store.agents() if a["kind"] == "custom" and a["id"] != boss["id"])
+    assert spent <= sum(k["budget"] for k in kids)
+
+
+def test_custom_agent_cannot_split_at_max_depth(store):
+    a = store.spawn("command", "L1", "", "", "", 40)
+    b = store.spawn(a["id"], "L2", "", "", "", 20)
+    c = store.spawn(b["id"], "L3", "", "", "", 10)
+    llm = FakeLLM(json.dumps({"result": "did it", "subtasks": [{"name": "X", "task": "t"}]}))
+    assert custom.run(store, llm, c["id"], "anything") == "did it"
+    assert store.children(c["id"]) == [] and len(llm.calls) == 1  # answered itself, no split attempt
+
+
+def test_custom_agent_out_of_budget_fails_cleanly(store):
+    a = store.spawn("command", "Broke", "", "", "", 1)
+    store.charge(a["id"])
+    with pytest.raises(BudgetError):
+        custom.run(store, FakeLLM("{}"), a["id"], "task")
+    assert store.runs(agent=a["id"])[0]["status"] == "failed"
+
+
+def test_agent_api_spawn_run_and_errors(tmp_path):
+    s = Store(str(tmp_path / "h.db"))
+    client = TestClient(create_app(s, FakeLLM(json.dumps({"result": "ok", "subtasks": []})), lambda: PROFILE))
+    child = client.post("/api/agents", json={"parent_id": "command", "name": "Scraper", "budget": 5}).json()
+    assert client.post(f"/api/agents/{child['id']}/run", json={"task": "find stuff"}).status_code == 200
+    assert s.runs(agent=child["id"])[0]["summary"] == "ok"
+    assert client.post("/api/agents", json={"parent_id": "nope", "name": "x"}).status_code == 404
+    assert client.post("/api/agents", json={"parent_id": "command", "name": "x", "model": "groq:llama"}).status_code == 400  # no key
+    assert client.post("/api/agents/reu-applier/run", json={"task": "x"}).status_code == 400
+    assert client.delete("/api/agents/command").status_code == 400
+    assert any(a["id"] == child["id"] for a in client.get("/api/state").json()["agents"])
+
+
+def test_for_spec_routes_free_providers(monkeypatch):
+    default = llm_mod.LLM()
+    assert llm_mod.for_spec("", default) is default
+    m = llm_mod.for_spec("ollama:qwen2.5:14b", default)
+    assert (m.model, m.base_url) == ("qwen2.5:14b", "http://localhost:11434/v1")
+    monkeypatch.setenv("GROQ_API_KEY", "gk")
+    g = llm_mod.for_spec("groq:llama-3.3-70b-versatile", default)
+    assert g.base_url.startswith("https://api.groq.com") and g.api_key == "gk"
+    with pytest.raises(ValueError):
+        llm_mod.for_spec("bogus:model", default)
+
+
+def test_provider_keys_survive_model_changes(tmp_path):
+    from app import setup
+
+    p = tmp_path / "settings.env"
+    setup.write_model_settings(p, "ollama", "llama3.1")
+    setup.write_provider_keys(p, {"GROQ_API_KEY": "gk"})
+    setup.write_model_settings(p, "none")
+    setup.write_provider_keys(p, {"GEMINI_API_KEY": "", "OPENROUTER_API_KEY": "ok"})  # blank keeps nothing new
+    assert setup.provider_keys_set(p) == {"GROQ_API_KEY": True, "GEMINI_API_KEY": False, "OPENROUTER_API_KEY": True, "OPENAI_API_KEY": False}
+    assert "LLM_PROVIDER=none" in p.read_text()
+
+
+def test_scan_button_still_reaches_the_scanner(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(reu_scanner, "run", lambda *a: calls.append(a))
+    client = TestClient(create_app(Store(str(tmp_path / "i.db")), FakeLLM("{}"), lambda: PROFILE))
+    assert client.post("/api/agents/reu-scanner/run").status_code == 200
+    assert len(calls) == 1
+
+
+def test_delete_removes_subtree_and_refunds_only_once(store):
+    before = store.agent("command")["used"]
+    child = store.spawn("command", "Biz", "", "", "", 20)
+    grandchild = store.spawn(child["id"], "Shop", "", "", "", 5)
+    store.delete_agent(child["id"])
+    with pytest.raises(ValueError):
+        store.delete_agent(child["id"])  # a second click must not refund again
+    assert store.agent("command")["used"] == before
+    assert store.agent(grandchild["id"]) is None
+
+
+def test_split_keeps_subagent_work_when_combine_budget_is_taken(store):
+    boss = store.spawn("command", "Boss", "", "", "", 10)
+
+    def reply(prompt):
+        if prompt == "big task":
+            return json.dumps({"result": "plan", "subtasks": [{"name": "A", "task": "part a"}]})
+        b = store.agent(boss["id"])  # something else takes the call reserved for combining
+        store.spawn(boss["id"], "Thief", "", "", "", b["budget"] - b["used"])
+        return json.dumps({"result": "A-done", "subtasks": []})
+
+    result = custom.run(store, FakeLLM(reply), boss["id"], "big task")
+    assert "A-done" in result and "Out of budget" in result
+
+
+def test_provider_keys_reject_extra_lines(tmp_path):
+    from app import setup
+
+    p = tmp_path / "settings.env"
+    with pytest.raises(ValueError):
+        setup.write_provider_keys(p, {"GROQ_API_KEY": "x\nLLM_BASE_URL=http://evil"})
+    assert not p.exists()

@@ -15,7 +15,26 @@ create table if not exists drafts (
   id integer primary key, agent text, opportunity_id text, content text,
   status text, created text, decided text);
 create table if not exists log (id integer primary key, agent text, ts text, msg text);
+create table if not exists agents (
+  id text primary key, parent_id text, name text, role text, instructions text, model text,
+  kind text, depth integer, budget integer, used integer default 0, created text);
 """
+
+# The agent tree. Command is the root; the built-in agents hang off it. Budgets count model calls:
+# a subagent's budget is taken out of its parent's, so a whole tree can never spend more than its root.
+MAX_DEPTH = 3
+MAX_CHILDREN = 6
+BUILTINS = [
+    ("command", None, "Command", "Coordinates the station. Spawn your own agents under it.", 200),
+    ("reu-scanner", "command", "REU Scanner", "Finds and ranks NSF REU Sites", 50),
+    ("reu-applier", "command", "REU Applier", "Drafts REU applications", 30),
+    ("internship-applier", "command", "Internship Applier", "Drafts internship applications", 30),
+    ("scholarship-applier", "command", "Scholarship Applier", "Drafts scholarship applications", 30),
+]
+
+
+class BudgetError(ValueError):
+    pass
 
 
 def now() -> str:
@@ -28,6 +47,12 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.lock = threading.Lock()
         self.db.executescript(SCHEMA)
+        for aid, parent, name, role, budget in BUILTINS:
+            self._exec(
+                "insert or ignore into agents(id, parent_id, name, role, instructions, model, kind, depth, budget, created) "
+                "values (?,?,?,?,?,?,?,?,?,?)",
+                (aid, parent, name, role, "", "", "builtin", 0 if parent is None else 1, budget, now()),
+            )
 
     def _exec(self, sql, args=()):
         with self.lock:
@@ -39,11 +64,76 @@ class Store:
         with self.lock:
             return [dict(r) for r in self.db.execute(sql, args).fetchall()]
 
+    # agent tree
+    def agent(self, aid: str):
+        rows = self._rows("select * from agents where id=?", (aid,))
+        return rows[0] if rows else None
+
+    def agents(self):
+        return self._rows("select * from agents order by depth, created")
+
+    def children(self, aid: str):
+        return self._rows("select * from agents where parent_id=? order by created", (aid,))
+
+    def spawn(self, parent_id: str, name: str, role: str, instructions: str, model: str = "", budget: int = 10) -> dict:
+        """Create a subagent. Its budget comes out of the parent's remaining budget."""
+        import uuid
+
+        with self.lock:  # check-and-reserve must be atomic: agents spawn from background threads
+            p = self.db.execute("select * from agents where id=?", (parent_id,)).fetchone()
+            if not p:
+                raise KeyError(parent_id)
+            if p["depth"] + 1 > MAX_DEPTH:
+                raise BudgetError(f"Agents can only nest {MAX_DEPTH} levels deep.")
+            n = self.db.execute("select count(*) from agents where parent_id=?", (parent_id,)).fetchone()[0]
+            if n >= MAX_CHILDREN:
+                raise BudgetError(f"{p['name']} already has {MAX_CHILDREN} subagents.")
+            if budget < 1 or budget > p["budget"] - p["used"]:
+                raise BudgetError(f"{p['name']} has {p['budget'] - p['used']} model calls left to give.")
+            aid = f"a-{uuid.uuid4().hex[:8]}"
+            self.db.execute(
+                "insert into agents(id, parent_id, name, role, instructions, model, kind, depth, budget, created) "
+                "values (?,?,?,?,?,?,?,?,?,?)",
+                (aid, parent_id, name.strip()[:60] or "Subagent", role.strip()[:200], instructions, model.strip(),
+                 "custom", p["depth"] + 1, budget, now()),
+            )
+            self.db.execute("update agents set used = used + ? where id=?", (budget, parent_id))
+            self.db.commit()
+        return self.agent(aid)
+
+    def charge(self, aid: str):
+        """Spend one model call. Raises BudgetError when the agent is out."""
+        with self.lock:
+            cur = self.db.execute("update agents set used = used + 1 where id=? and used < budget", (aid,))
+            self.db.commit()
+        if cur.rowcount == 0:
+            raise BudgetError("Out of budget.")
+
+    def delete_agent(self, aid: str):
+        """Remove a custom agent and its subtree; unspent budget goes back to the parent."""
+        with self.lock:  # one locked step, so a double delete or a concurrent spawn can't mint budget or orphans
+            a = self.db.execute("select * from agents where id=?", (aid,)).fetchone()
+            if not a or a["kind"] != "custom":
+                raise ValueError("Only agents you created can be removed.")
+            ids, frontier = [aid], [aid]
+            while frontier:
+                marks = ",".join("?" * len(frontier))
+                frontier = [r[0] for r in self.db.execute(f"select id from agents where parent_id in ({marks})", frontier)]
+                ids += frontier
+            marks = ",".join("?" * len(ids))
+            # unspent = what every agent in the subtree still holds (budget lent onward is counted where it went)
+            unspent = self.db.execute(f"select sum(budget - used) from agents where id in ({marks})", ids).fetchone()[0]
+            self.db.execute("update agents set used = max(0, used - ?) where id=?", (unspent, a["parent_id"]))
+            self.db.execute(f"delete from agents where id in ({marks})", ids)
+            self.db.commit()
+
     # log
     def log(self, agent: str, msg: str):
         self._exec("insert into log(agent, ts, msg) values (?,?,?)", (agent, now(), msg))
 
-    def logs(self, limit=200):
+    def logs(self, limit=200, agent: str | None = None):
+        if agent:
+            return self._rows("select * from log where agent=? order by id desc limit ?", (agent, limit))
         return self._rows("select * from log order by id desc limit ?", (limit,))
 
     # runs
@@ -55,7 +145,9 @@ class Store:
     def finish_run(self, run_id: int, status: str, summary: str):
         self._exec("update runs set status=?, summary=?, finished=? where id=?", (status, summary, now(), run_id))
 
-    def runs(self, limit=100):
+    def runs(self, limit=100, agent: str | None = None):
+        if agent:
+            return self._rows("select * from runs where agent=? order by id desc limit ?", (agent, limit))
         return self._rows("select * from runs order by id desc limit ?", (limit,))
 
     # opportunities
