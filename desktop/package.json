@@ -5,7 +5,7 @@
   "description": "Desktop station for your AI agents",
   "main": "main.js",
   "author": "MRIOikko",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "private": true,
   "scripts": {
     "start": "electron .",
