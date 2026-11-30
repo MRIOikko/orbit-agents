@@ -4,3 +4,5 @@
 - **REU Scanner:** ranks every active NSF REU Site against your resume and profile.
 - **REU, Internship and Scholarship Appliers:** draft applications into Review. Nothing is submitted for you.
 - **Settings:** upload your resume (the AI fills in your profile), then choose Claude, OpenAI, Ollama or another OpenAI-compatible model.
+- **Agent tree (new in 0.2.0):** create your own agents and subagents from the Station graph. Give an agent a task and it can split the work across subagents (up to 3 levels, with a budget of model calls so the tree can't run away). Each agent can use its own model, including free ones from Ollama, Groq, Gemini or OpenRouter. Agents only research and write; nothing is sent or submitted for you.
+- **Interactive graph:** drag nodes, scroll to zoom, and click a node to see its status, tasks and log.

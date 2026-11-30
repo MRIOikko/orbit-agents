@@ -47,8 +47,31 @@ def write_model_settings(path: Path, kind: str, model: str = "", base_url: str =
         "custom": {"LLM_PROVIDER": "openai", "LLM_BASE_URL": base_url, "LLM_API_KEY": api_key, "LLM_MODEL": model},
         "none": {"LLM_PROVIDER": "none"},
     }[kind]
+    lines.update({k: old[k] for k in config.PROVIDER_KEYS if old.get(k) and k not in lines})  # keep per-agent keys
     body = "\n".join(f"{k}={v.strip()}" for k, v in lines.items() if v and v.strip())
     path.write_text("# Written by Orbit Agents. Change it in the app's Settings tab.\n" + body + "\n", encoding="utf-8")
+
+
+def write_provider_keys(path: Path, keys: dict):
+    """Save free-tier keys for per-agent models. Blank values keep the saved key."""
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    old = config.parse_settings(text)
+    for k, v in keys.items():
+        if k not in config.PROVIDER_KEYS:
+            raise ValueError(f"Unknown key {k}")
+        if any(c in v for c in "\r\n\0") or len(v) > 500:
+            raise ValueError("That doesn't look like an API key.")
+        if v.strip():
+            old[k] = v.strip()
+    kept = [ln for ln in text.splitlines() if ln.strip().startswith("#") or ln.split("=", 1)[0].strip() not in config.PROVIDER_KEYS]
+    kept = [ln for ln in kept if ln.strip()]
+    kept += [f"{k}={old[k]}" for k in config.PROVIDER_KEYS if old.get(k)]
+    path.write_text("\n".join(kept) + "\n", encoding="utf-8")
+
+
+def provider_keys_set(path: Path) -> dict:
+    v = config.parse_settings(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return {k: bool(v.get(k)) for k in config.PROVIDER_KEYS}
 
 
 def ollama_models(base_url: str = OLLAMA_URL) -> list[str]:

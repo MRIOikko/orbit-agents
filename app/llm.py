@@ -86,6 +86,35 @@ def from_env() -> LLM:
     raise ValueError(f"Unknown LLM_PROVIDER: {provider}")
 
 
+# Per-agent models, written "provider:model", e.g. "groq:llama-3.3-70b-versatile". Blank = the default model.
+# Groq, Gemini and OpenRouter all have free tiers and speak the OpenAI API.
+PROVIDERS = {
+    "ollama": ("http://localhost:11434/v1", None),
+    "groq": ("https://api.groq.com/openai/v1", "GROQ_API_KEY"),
+    "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai/", "GEMINI_API_KEY"),
+    "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
+    "openai": (None, "OPENAI_API_KEY"),
+}
+
+
+def for_spec(spec: str | None, default: LLM) -> LLM:
+    if not spec or not spec.strip():
+        return default
+    provider, _, model = spec.strip().partition(":")
+    provider = provider.lower()
+    if not model:
+        raise ValueError(f"Model must look like provider:model, got {spec!r}")
+    if provider == "claude":
+        return AnthropicLLM(model)
+    if provider not in PROVIDERS:
+        raise ValueError(f"Unknown provider {provider!r}. Use claude, {', '.join(PROVIDERS)}")
+    base_url, key_name = PROVIDERS[provider]
+    key = os.getenv(key_name) if key_name else None
+    if key_name and not key:
+        raise ValueError(f"{provider} needs an API key. Add it in Settings.")
+    return OpenAICompatLLM(model, base_url, key)
+
+
 def parse_json(text: str):
     """Pull the first JSON array/object out of a model reply (tolerates code fences and prose)."""
     m = re.search(r"(\[.*\]|\{.*\})", text, re.S)
