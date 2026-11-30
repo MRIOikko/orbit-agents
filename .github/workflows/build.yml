@@ -4,8 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-  release:
-    types: [published]  # creating a release on GitHub builds and attaches the installer
   workflow_dispatch:
 
 permissions:
@@ -51,8 +49,24 @@ jobs:
           name: OrbitAgents-Setup
           path: desktop/release/*.exe
 
+      # Bumping "version" in desktop/package.json and pushing to main publishes a new release.
+      - name: Check for a new version
+        id: version
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="v$(node -p "require('./desktop/package.json').version")"
+          echo "tag=$v" >> "$GITHUB_OUTPUT"
+          if gh release view "$v" >/dev/null 2>&1; then echo "new=false" >> "$GITHUB_OUTPUT"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
+
       - name: Publish release
-        if: github.event_name == 'release'
+        if: steps.version.outputs.new == 'true'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: Orbit Agents ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          body_path: RELEASE_NOTES.md
           files: desktop/release/*.exe

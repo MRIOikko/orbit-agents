@@ -52,7 +52,7 @@ python launcher.py                 # browser mode, using files in this folder
 cd desktop && npm install && npm start   # desktop window, using your system Python
 ```
 
-`.github/workflows/build.yml` builds the installer on Windows. It packages the Python backend with PyInstaller and the desktop shell with electron-builder. Publish a release on GitHub (for example `v0.1.1`) and the workflow attaches the installer to it.
+`.github/workflows/build.yml` builds the installer on Windows. It packages the Python backend with PyInstaller and the desktop shell with electron-builder. To publish a release, bump `version` in `desktop/package.json` and push to `main`. The workflow then creates the release and attaches the installer, using `RELEASE_NOTES.md` as the notes.
 
 ## Notes
 
