@@ -101,6 +101,7 @@ function render(){
 }
 // ---- Agent graph: a small force-directed layout, Obsidian style ----
 const G={nodes:new Map(),links:[],k:1,tx:0,ty:0,heat:1,hover:null,drag:null,pan:null,canvas:null,raf:0};
+const SCANS={"reu-scanner":"reu","internship-finder":"internship","scholarship-finder":"scholarship"};
 const COLORS={command:"#5cf2a6",builtin:"#5ab8f2",custom:"#b98cf2"};
 function graphSync(){
   const ag=S.state.agents,ids=new Set(ag.map(a=>a.id));
@@ -187,7 +188,7 @@ async function nodePanel(force){
   const draft=el.dataset.for===a.id?Object.fromEntries([...el.querySelectorAll("#task,[id^=sp-],#node-err")].map(i=>[i.id,i.value??i.textContent])):{};
   const open=el.dataset.for===a.id?[...el.querySelectorAll("details[open]")].map(d=>d.dataset.k):[];el.dataset.for=a.id;const kids=S.state.agents.filter(x=>x.parent_id===a.id);
   const left=a.budget-a.used,pct=a.budget?Math.round(100*a.used/a.budget):0;
-  const kindNote={command:"The root of your agent tree. Give it subagents for anything you want help with.","reu-scanner":"Ranks NSF REU Sites against your profile.",
+  const kindNote={command:"The root of your agent tree. Give it subagents for anything you want help with.","reu-scanner":"Ranks NSF REU Sites against your profile.","internship-finder":"Downloads the Simplify list of open internships (updated daily) and ranks US postings for you.","scholarship-finder":"Ranks a checked list of national scholarships, plus your school's own, for you.",
     "reu-applier":"Drafts REU applications from the Outputs tab.","internship-applier":"Drafts internship applications from the Outputs tab.","scholarship-applier":"Drafts scholarship applications from the Outputs tab."}[a.id];
   const parent=S.state.agents.find(x=>x.id===a.parent_id);
   el.innerHTML=`<h3>${esc(a.name)}</h3>
@@ -195,8 +196,8 @@ async function nodePanel(force){
     <p class="muted">${esc(a.role||kindNote||"")}</p>
     ${a.kind==="custom"?`<p class="muted">Model: <b>${esc(a.model||"default")}</b></p>`:""}
     <div class="muted">Budget: ${a.used} of ${a.budget} model calls used or given to subagents</div><div class="bar"><i style="width:${pct}%"></i></div>
-    ${a.id==="reu-scanner"?`<button class="primary" data-act="scan" ${a.status==="working"?"disabled":""}>Run scan</button>`:""}
-    ${a.kind==="builtin"&&a.id!=="command"&&a.id!=="reu-scanner"?`<button class="primary" data-goto="Outputs" data-kind="${a.id.split("-")[0]}">Open ${a.id.split("-")[0]} opportunities</button>`:""}
+    ${SCANS[a.id]?`<div class="row"><button class="primary" data-act="scan" ${a.status==="working"?"disabled":""}>Run scan</button><button data-goto="Outputs" data-kind="${SCANS[a.id]}">See results</button></div>`:""}
+    ${a.kind==="builtin"&&a.id!=="command"&&!SCANS[a.id]?`<button class="primary" data-goto="Outputs" data-kind="${a.id.split("-")[0]}">Open ${a.id.split("-")[0]} opportunities</button>`:""}
     ${a.kind==="custom"?`<details data-k="task" ${open.includes("task")||!runs.length?"open":""}><summary>Give it a task</summary>
       <textarea id="task" placeholder="e.g. Research 5 free ways to sell my beats online and compare them"></textarea>
       <div class="row"><button class="primary" data-run ${a.status==="working"?"disabled":""}>Run</button><span class="muted">It may split the work across subagents.</span></div></details>`:""}
@@ -225,7 +226,7 @@ async function nodePanel(force){
   const del=el.querySelector("[data-del]");
   if(del)del.onclick=async()=>{if(!confirm(`Remove ${a.name}?`))return;try{await api(`/api/agents/${a.id}`,{method:"DELETE"});S.sel=a.parent_id;await refresh();nodePanel(true)}catch(e){err(e.message)}};
   el.querySelectorAll("[data-goto]").forEach(b=>b.onclick=()=>{S.tab=b.dataset.goto;if(b.dataset.kind!=null)S.kind=b.dataset.kind;render()});
-  el.querySelectorAll("[data-act=scan]").forEach(b=>b.onclick=()=>act(()=>api("/api/agents/reu-scanner/run",{method:"POST"})));
+  el.querySelectorAll("[data-act=scan]").forEach(b=>b.onclick=()=>act(()=>api(`/api/agents/${a.id}/run`,{method:"POST"})));
 }
 function Tasks(){
   return `<div class="tab"><table><tr><th>#</th><th>Agent</th><th>Task</th><th>Status</th><th>Result</th><th>Started</th></tr>
@@ -234,7 +235,9 @@ function Tasks(){
 function Outputs(){
   const opps=(S.data.opps||[]).filter(o=>!S.kind||o.kind===S.kind);
   return `<div class="tab">
-  <div class="row" style="margin-bottom:12px">${["","reu","internship","scholarship"].map(k=>`<button class="${S.kind===k?"primary":""}" data-kind="${k}">${k||"all"}</button>`).join("")}</div>
+  <div class="row" style="margin-bottom:12px">${["","reu","internship","scholarship"].map(k=>`<button class="${S.kind===k?"primary":""}" data-kind="${k}">${k||"all"}</button>`).join("")}
+    <span style="flex:1"></span>${Object.entries(SCANS).filter(([,k])=>!S.kind||k===S.kind).map(([id,k])=>{const w=S.state.agents.find(a=>a.id===id)?.status==="working";
+      return `<button data-scan="${id}" ${w?"disabled":""}>${w?"Searching…":"Find "+(k==="reu"?"REUs":k+"s")}</button>`}).join("")}</div>
   <details class="card keep"><summary>Add an internship or scholarship (paste the posting and essay prompts)</summary>
     <form id="add" class="grid2" style="margin-top:10px">
       <select name="kind"><option>internship</option><option>scholarship</option><option>reu</option></select>
@@ -245,7 +248,7 @@ function Outputs(){
   <table><tr><th>Fit</th><th>Opportunity</th><th>Why</th><th></th></tr>
   ${opps.map(o=>`<tr><td>${o.score==null?"–":Math.round(o.score)}</td>
     <td><a href="${esc(o.url)}" target="_blank" rel="noopener">${esc(o.title)}</a><div class="muted">${esc(o.org)} ${esc(o.location||"")} · ${o.kind}${o.deadline?" · due "+esc(o.deadline):""}</div></td>
-    <td class="muted">${esc(o.reason)}</td><td>${draftButton(o)}</td></tr>`).join("")||"<tr><td colspan=4 class=muted>Nothing yet.</td></tr>"}</table></div>`;
+    <td class="muted">${esc(o.reason)}</td><td>${draftButton(o)}</td></tr>`).join("")||"<tr><td colspan=4 class=muted>Nothing yet. Press a Find button above.</td></tr>"}</table></div>`;
 }
 function draftButton(o){
   const d=(S.data.drafts||[]).find(d=>d.opportunity_id===o.id&&d.status!=="rejected");
@@ -328,7 +331,7 @@ function bind(){
     try{S.settings=await api("/api/settings/profile",{method:"PUT",body:JSON.stringify(body)});set("#profile-note","Saved.");refresh()}catch(err){set("#profile-note",err.message)}};
   const open=document.querySelector("[data-open]");
   if(open)open.onclick=()=>api("/api/open-folder",{method:"POST"}).catch(e=>alert(e.message));
-  document.querySelectorAll("[data-act=scan]").forEach(b=>b.onclick=()=>act(()=>api("/api/agents/reu-scanner/run",{method:"POST"})));
+  document.querySelectorAll("[data-scan]").forEach(b=>b.onclick=()=>act(()=>api(`/api/agents/${b.dataset.scan}/run`,{method:"POST"})));
   document.querySelectorAll("[data-goto]").forEach(b=>b.onclick=()=>{S.tab=b.dataset.goto;if(S.tab==="Settings")S.settings=null;if(b.dataset.kind!=null)S.kind=b.dataset.kind;render()});
   document.querySelectorAll("[data-kind]:not([data-goto])").forEach(b=>b.onclick=()=>{S.kind=b.dataset.kind;render()});
   document.querySelectorAll("[data-draft]").forEach(b=>b.onclick=()=>{b.disabled=true;b.textContent="Drafting…";act(()=>api(`/api/opportunities/${encodeURIComponent(b.dataset.draft)}/draft`,{method:"POST"}))});

@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from app import config, setup
 from app import llm as llm_mod
-from app.agents import applier, custom, reu_scanner
+from app.agents import applier, custom, finders, reu_scanner
 from app.profile import load_profile
 from app.store import BudgetError, Store
 
@@ -155,8 +155,10 @@ def create_app(store: Store | None = None, llm: llm_mod.LLM | None = None, profi
         a = s.agent(aid)
         if not a:
             raise HTTPException(404, "No such agent")
-        if aid == "reu-scanner":
-            bg.add_task(reu_scanner.run, s, model(), profile())
+        scanners = {"reu-scanner": reu_scanner.run, "internship-finder": finders.run_internships,
+                    "scholarship-finder": finders.run_scholarships}
+        if aid in scanners:
+            bg.add_task(scanners[aid], s, model(), profile())
             return {"started": True}
         if a["kind"] != "custom":
             raise HTTPException(400, "This agent works from the Outputs tab.")

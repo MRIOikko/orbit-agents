@@ -314,7 +314,8 @@ from app.store import MAX_DEPTH, BudgetError  # noqa: E402
 def test_builtins_form_the_first_nodes(store):
     tree = {a["id"]: a["parent_id"] for a in store.agents()}
     assert tree["command"] is None
-    assert {k for k, v in tree.items() if v == "command"} == {"reu-scanner", "reu-applier", "internship-applier", "scholarship-applier"}
+    assert {k for k, v in tree.items() if v == "command"} == {"reu-scanner", "internship-finder", "scholarship-finder",
+                                                              "reu-applier", "internship-applier", "scholarship-applier"}
 
 
 def test_spawn_takes_budget_from_parent_and_delete_returns_it(store):
@@ -463,3 +464,114 @@ def test_provider_keys_reject_extra_lines(tmp_path):
     with pytest.raises(ValueError):
         setup.write_provider_keys(p, {"GROQ_API_KEY": "x\nLLM_BASE_URL=http://evil"})
     assert not p.exists()
+
+
+# --- Internship and scholarship finders -----------------------------------
+from datetime import date, datetime  # noqa: E402
+
+from app.agents import finders  # noqa: E402
+
+NOW = datetime(2026, 11, 30).timestamp()
+
+
+def listing(i, title="Software Engineering Intern", **kw):
+    base = {"id": f"x{i}", "title": title, "company_name": f"Co{i}", "active": True, "is_visible": True,
+            "locations": ["New York, NY"], "terms": ["Summer 2027"], "degrees": ["Bachelor's"],
+            "category": "Software", "sponsorship": "Other", "url": f"https://jobs.example/{i}", "date_posted": NOW}
+    return {**base, **kw}
+
+
+def test_internship_filters_keep_only_open_us_bachelor_roles():
+    listings = [
+        listing(1),
+        listing(2, active=False),
+        listing(3, locations=["London, UK"]),
+        listing(4, degrees=["PhD"]),
+        listing(5, terms=["Summer 2025"]),
+        listing(6, locations=["Remote in USA"]),
+        listing(7, sponsorship="U.S. Citizenship is Required"),
+        listing(8, terms=["N/A"], date_posted=datetime(2026, 1, 1).timestamp()),  # undated and old
+        listing(9, locations=["NYC"]),
+        listing(10, "Research Scientist Intern - PhD"),
+        listing(11, url="javascript:alert(1)"),
+        listing(12, sponsorship="Does Not Offer Sponsorship"),
+        {"id": "x13", "title": None, "active": True, "locations": None, "terms": None, "date_posted": None},
+        {"title": "No id", "active": True},
+    ]
+    ids = lambda p: {o["id"] for o in finders.find_internships(listings, p, date(2026, 11, 30))}
+    assert ids({"citizenship": "US citizen"}) == {"simplify-x1", "simplify-x6", "simplify-x7", "simplify-x9", "simplify-x11", "simplify-x12"}
+    intl = ids({"citizenship": "International student"})
+    assert "simplify-x7" not in intl and "simplify-x12" not in intl
+    resident = ids({"citizenship": "US permanent resident"})
+    assert "simplify-x12" in resident and "simplify-x7" not in resident  # no sponsorship needed, but not a citizen
+    found = finders.find_internships(listings, {}, date(2026, 11, 30))
+    assert next(o for o in found if o["id"] == "simplify-x11")["url"] == ""  # no javascript: links
+
+
+def test_internships_for_underclassmen_rank_first_by_keywords():
+    found = finders.find_internships(
+        [listing(1, "Machine Learning Intern"), listing(2, "Google STEP Intern (Freshman/Sophomore)")],
+        {"keywords": ["machine learning", "robot", "python", "c++", "statistics", "linear algebra", "deep learning",
+                      "bioinformatics", "data", "proof"]}, date(2026, 11, 30))  # a typical 10-keyword profile
+    assert found[0]["id"] == "simplify-x2" and "underclassmen" in found[0]["reason"]
+
+
+def test_internship_run_ranks_saves_and_drops_closed_listings(store):
+    store.upsert_opportunity({"id": "simplify-old", "kind": "internship", "title": "Closed", "source": "simplify"})
+    store.upsert_opportunity({"id": "simplify-drafted", "kind": "internship", "title": "Drafted", "source": "simplify"})
+    store.add_draft("internship-applier", "simplify-drafted", {"statement": "x"})
+    store.upsert_opportunity({"id": "manual-1", "kind": "internship", "title": "Pasted by you", "source": "manual"})
+    llm = FakeLLM(json.dumps({"items": [{"id": "simplify-x1", "score": 91, "reason": "Fits your ML interest"}]}))
+    finders.run_internships(store, llm, {"citizenship": "US citizen"}, fetch=lambda: [listing(1), listing(2)], min_feed=0)
+    saved = {o["id"]: o for o in store.opportunities("internship")}
+    assert saved["simplify-x1"]["score"] == 91 and saved["simplify-x1"]["reason"] == "Fits your ML interest"
+    assert "simplify-x2" in saved and "simplify-old" not in saved
+    assert {"simplify-drafted", "manual-1"} <= set(saved)  # your drafts and pasted postings stay
+    finders.run_internships(store, llm, {}, fetch=lambda: [])  # a broken download prunes nothing
+    assert "simplify-x2" in {o["id"] for o in store.opportunities("internship")}
+
+
+def test_internship_run_keeps_keyword_scores_when_model_fails(store):
+    class Broken(FakeLLM):
+        def complete(self, system, prompt):
+            raise RuntimeError("no key")
+    finders.run_internships(store, Broken("{}"), {}, fetch=lambda: [listing(1)])
+    assert store.opportunity("simplify-x1")["reason"].startswith("Keyword match only")
+    assert store.runs(agent="internship-finder")[0]["status"] == "done"
+
+
+def test_scholarship_list_is_well_formed_and_school_awards_only_show_at_that_school():
+    entries = finders.load_scholarships()
+    assert len(entries) >= 15 and len({e["id"] for e in entries}) == len(entries)
+    for e in entries:
+        assert e["url"].startswith("https://") and e["name"] and e["who"] and e["sponsor"]
+    at_scsu = {o["id"] for o in finders.find_scholarships(entries, {"school": "Southern Connecticut State University"})}
+    elsewhere = {o["id"] for o in finders.find_scholarships(entries, {"school": "Ohio State University"})}
+    assert "sch-scsu-foundation" in at_scsu and "sch-scsu-foundation" not in elsewhere
+    assert "sch-goldwater" in at_scsu and "sch-goldwater" in elsewhere
+
+
+def test_switching_school_removes_the_old_schools_awards(store):
+    finders.run_scholarships(store, llm_mod.LLM(), {"school": "Southern Connecticut State University"})
+    assert store.opportunity("sch-scsu-foundation")
+    finders.run_scholarships(store, llm_mod.LLM(), {"school": "Ohio State University"})
+    assert store.opportunity("sch-scsu-foundation") is None and store.opportunity("sch-goldwater")
+
+
+def test_scholarship_run_uses_model_ranking(store):
+    entries = [{"id": "a", "name": "A Award", "sponsor": "S", "url": "https://a.example", "who": "math majors", "what": "money"},
+               {"id": "b", "name": "B Award", "sponsor": "S", "url": "https://b.example", "who": "nursing", "what": "money"}]
+    llm = FakeLLM(json.dumps({"items": [{"id": "sch-b", "score": 5, "reason": "Not your major"},
+                                        {"id": "sch-a", "score": 80, "reason": "You're a math major"}]}))
+    finders.run_scholarships(store, llm, {"majors": ["Mathematics"]}, entries=entries)
+    ranked = store.opportunities("scholarship")
+    assert [o["id"] for o in ranked] == ["sch-a", "sch-b"] and ranked[0]["reason"] == "You're a math major"
+
+
+@pytest.mark.parametrize("aid,fn", [("internship-finder", "run_internships"), ("scholarship-finder", "run_scholarships")])
+def test_find_buttons_reach_the_finders(tmp_path, monkeypatch, aid, fn):
+    calls = []
+    monkeypatch.setattr(finders, fn, lambda *a: calls.append(a))
+    client = TestClient(create_app(Store(str(tmp_path / "f.db")), FakeLLM("{}"), lambda: PROFILE))
+    assert client.post(f"/api/agents/{aid}/run").status_code == 200
+    assert len(calls) == 1

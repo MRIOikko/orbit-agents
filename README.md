@@ -5,6 +5,8 @@ A desktop app that finds research programs (NSF REUs) that fit you and helps you
 | Agent | What it does |
 |---|---|
 | REU Scanner | Pulls every active NSF "REU Site" from NSF's public Awards API and ranks them against your resume and profile. |
+| Internship Finder | Downloads the [Simplify internship list](https://github.com/SimplifyJobs/Summer2026-Internships) (community-maintained, updated daily), keeps open US roles for undergraduates, and ranks them against your resume. Closed listings drop off on the next scan. |
+| Scholarship Finder | Ranks a checked list of well-known national scholarships (Goldwater, SMART, Hollings, CyberCorps and more), plus your school's own when it's listed, against your profile. Each links to the official page. |
 | REU / Internship / Scholarship Appliers | Draft a tailored application packet (statement, short answers, checklist, what you still need to supply) into **Review**. |
 
 | Your agents | Agents you create. Give one a task and it answers, or splits the task across subagents it creates, then combines their results. |
@@ -42,7 +44,7 @@ Choose a model in the Settings tab. These are the matching `settings.env` values
 
 ## Using it
 
-Select **REU Scanner** and press **Run scan**. Results appear in **Outputs**. Press **Draft application** on a result, and the draft goes to **Review**. The button then turns green and reads **Up for Review**. To add internships or scholarships, go to Outputs → Add and paste in the posting and its essay prompts.
+In **Outputs**, press **Find REUs**, **Find internships** or **Find scholarships** (or open that agent in the Station graph and press **Run scan**). Results appear in **Outputs**, best fit first. Press **Draft application** on a result, and the draft goes to **Review**. The button then turns green and reads **Up for Review**. To add internships or scholarships, go to Outputs → Add and paste in the posting and its essay prompts.
 
 ## Your agent tree
 
@@ -78,6 +80,9 @@ cd desktop && npm install && npm start   # desktop window, using your system Pyt
 `.github/workflows/build.yml` builds the installer on Windows. It packages the Python backend with PyInstaller and the desktop shell with electron-builder. To publish a release, bump `version` in `desktop/package.json` and push to `main`. The workflow then creates the release and attaches the installer, using `RELEASE_NOTES.md` as the notes.
 
 ## Notes
+
+- There's no free, open scholarship database, and AI models make up scholarships when asked to find them. So the Scholarship Finder ranks a curated list in `app/data/scholarships.json`. Pull requests that add well-known awards (with official links) are welcome.
+- Internship listings include only the title, company, location and dates. Before drafting, paste the full posting via Outputs → Add, so the cover letter can match it.
 
 - NSF award records don't include application deadlines. Each REU result links to the site URL found in its abstract, or to the NSF award page when there isn't one. Most REU deadlines fall between January and March.
 - NSF's REU directory page blocks automated access in its robots.txt, so the scanner uses the official API instead.

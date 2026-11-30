@@ -1,7 +1,7 @@
 {
   "name": "orbit-agents",
   "productName": "Orbit Agents",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Desktop station for your AI agents",
   "main": "main.js",
   "author": "MRIOikko",
