@@ -51,6 +51,8 @@ jobs:
 
       - name: Build installer
         working-directory: desktop
+        env:
+          CSC_FOR_PULL_REQUEST: "true"  # macOS ad-hoc signing uses no secrets, so PR builds are signed like releases
         run: |
           npm ci
           npm run dist
