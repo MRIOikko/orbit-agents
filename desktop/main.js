@@ -36,7 +36,7 @@ function startBackend(port, home) {
   // stdin stays open as a lifeline: the backend exits when it closes, even if this app crashes.
   const opts = { env, stdio: ["pipe", "ignore", "ignore"], windowsHide: true };
   if (app.isPackaged) {
-    const exe = path.join(process.resourcesPath, "backend", "orbit-backend.exe");
+    const exe = path.join(process.resourcesPath, "backend", process.platform === "win32" ? "orbit-backend.exe" : "orbit-backend");
     return spawn(exe, ["--app"], opts);
   }
   const python = process.env.PYTHON || (process.platform === "win32" ? "python" : "python3");
@@ -44,8 +44,11 @@ function startBackend(port, home) {
 }
 
 function buildMenu(home) {
+  const mac = process.platform === "darwin";
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
+      // On macOS the first menu is the app menu, and copy/paste shortcuts only work with an Edit menu.
+      ...(mac ? [{ role: "appMenu" }, { role: "editMenu" }] : []),
       {
         label: "File",
         submenu: [

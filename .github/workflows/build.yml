@@ -1,4 +1,4 @@
-name: Build Windows app
+name: Build desktop apps
 
 on:
   push:
@@ -7,11 +7,19 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write  # attach the installer to the release
+  contents: write  # attach the installers to the release
 
 jobs:
   build:
-    runs-on: windows-latest
+    # PyInstaller can't cross-compile, so each installer is built on its own OS and CPU type.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: windows-x64, files: "desktop/release/*.exe" }
+          - { os: macos-latest, name: mac-arm64, files: "desktop/release/*.dmg" }     # Apple Silicon (M1 and newer)
+          - { os: macos-15-intel, name: mac-x64, files: "desktop/release/*.dmg" }     # Intel Macs
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -26,12 +34,14 @@ jobs:
         run: pytest -q
 
       - name: Build backend
+        shell: bash
         run: >
-          pyinstaller --noconfirm --onedir --noconsole --name orbit-backend
-          --add-data "static;static"
-          --add-data "app/data;app/data"
-          --add-data "profile.example.json;."
-          --add-data "settings.env.example;."
+          pyinstaller --noconfirm --onedir --name orbit-backend
+          ${{ runner.os == 'Windows' && '--noconsole' || '' }}
+          --add-data "static:static"
+          --add-data "app/data:app/data"
+          --add-data "profile.example.json:."
+          --add-data "settings.env.example:."
           --collect-submodules uvicorn
           launcher.py
 
@@ -47,20 +57,32 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: OrbitAgents-Setup
-          path: desktop/release/*.exe
+          name: OrbitAgents-${{ matrix.name }}
+          path: ${{ matrix.files }}
 
-      # Bumping "version" in desktop/package.json and pushing to main publishes a new release.
+  # Bumping "version" in desktop/package.json and pushing to main publishes a new release.
+  release:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
       - name: Check for a new version
         id: version
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           v="v$(node -p "require('./desktop/package.json').version")"
           echo "tag=$v" >> "$GITHUB_OUTPUT"
           if gh release view "$v" >/dev/null 2>&1; then echo "new=false" >> "$GITHUB_OUTPUT"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: actions/download-artifact@v4
+        if: steps.version.outputs.new == 'true'
+        with:
+          pattern: OrbitAgents-*
+          path: installers
+          merge-multiple: true
 
       - name: Publish release
         if: steps.version.outputs.new == 'true'
@@ -70,4 +92,4 @@ jobs:
           name: Orbit Agents ${{ steps.version.outputs.tag }}
           target_commitish: ${{ github.sha }}
           body_path: RELEASE_NOTES.md
-          files: desktop/release/*.exe
+          files: installers/*
