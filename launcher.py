@@ -61,8 +61,33 @@ def main():
 
     from app.main import create_app
 
+    from app import phone
+
     server = uvicorn.Server(uvicorn.Config(app=None, host="127.0.0.1", port=PORT, log_config=None))
-    server.config.app = create_app(on_shutdown=lambda: setattr(server, "should_exit", True))
+    phone_server = None
+
+    def start_phone() -> bool:
+        """Second server for the Android app, on every network interface. Started once; turning
+        phone access off just deletes the code, which locks phones out without stopping it."""
+        nonlocal phone_server
+        if phone_server and phone_server.started:
+            return True
+        phone_server = uvicorn.Server(uvicorn.Config(phone.mark(app), host="0.0.0.0", port=phone.PORT, log_config=None, lifespan="off"))
+        t = threading.Thread(target=phone_server.run, daemon=True)  # uvicorn skips signal handlers off the main thread
+        t.start()
+        for _ in range(50):
+            if phone_server.started:
+                return True
+            if not t.is_alive():  # e.g. the port is taken
+                break
+            time.sleep(0.1)
+        logging.error("Phone server did not start on port %s", phone.PORT)
+        return False
+
+    app = create_app(on_shutdown=lambda: setattr(server, "should_exit", True), start_phone=start_phone)
+    server.config.app = app
+    if phone.get_code(home):
+        start_phone()
     if APP_MODE:
         threading.Thread(target=exit_when_parent_closes, args=(server,), daemon=True).start()
     else:
