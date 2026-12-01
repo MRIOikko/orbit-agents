@@ -9,8 +9,8 @@
 --r1:#17324a;--r2:#3a2a17;--r3:#2a2445;--r4:#3d1f36;--hub:#123a2b}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;height:100vh;display:grid;grid-template-rows:auto 1fr auto}
-button{font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);padding:6px 12px;cursor:pointer}
-button:hover{border-color:var(--acc)}button.primary{background:#123a2b;border-color:var(--acc);color:var(--acc)}
+button,a.btn{display:inline-block;text-decoration:none;font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);padding:6px 12px;cursor:pointer}
+button:hover,a.btn:hover{border-color:var(--acc)}button.primary{background:#123a2b;border-color:var(--acc);color:var(--acc)}
 button:disabled{opacity:.4;cursor:default}
 button.review{background:#1f9d5c;border-color:#1f9d5c;color:#04140c;font-weight:bold}
 input,select,textarea{font:inherit;color:var(--fg);background:#050a08;border:1px solid var(--line);padding:6px;width:100%}
@@ -64,7 +64,7 @@ th{color:var(--dim);font-weight:normal}a{color:var(--acc)}
 <nav id="tabs"></nav>
 <script>
 const TABS=["Station","Tasks","Outputs","Review","Log","Settings"];
-const MODELS=["ollama:llama3.1","ollama:qwen2.5:14b","groq:llama-3.3-70b-versatile","gemini:gemini-2.5-flash","openrouter:meta-llama/llama-3.3-70b-instruct:free","claude:claude-opus-5-5","openai:gpt-5"];
+const MODELS=["ollama:llama3.1","ollama:qwen2.5:14b","groq:llama-3.3-70b-versatile","gemini:gemini-flash-latest","openrouter:meta-llama/llama-3.3-70b-instruct:free","claude:claude-opus-5-5","openai:gpt-5"];
 let S={tab:"Station",sel:"command",state:null,data:{},kind:"",err:""};
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -268,13 +268,20 @@ function Review(){
     <div class="row">${d.status==="pending"?`<button class="primary" data-dec="approved">Approve</button><button data-dec="rejected">Reject</button>`:""}
     ${d.opp_url?`<a href="${esc(d.opp_url)}" target="_blank" rel="noopener">Open application site</a>`:""}</div></div>`}).join("")||"<p class=muted>No drafts yet. In Outputs, press Draft application on an opportunity.</p>"}</div>`;
 }
-const KINDS={claude:"Claude (API key)",openai:"OpenAI (API key)",ollama:"Ollama (free, runs on your computer)",custom:"Other OpenAI-compatible service",none:"No model (keyword matching only)"};
+const KINDS={gemini:"Free · Google Gemini (sign in with Google)",groq:"Free · Groq",openrouter:"Free · OpenRouter free models",ollama:"Free · Ollama (runs on your computer, no account)",claude:"Claude (API key)",openai:"OpenAI (API key)",custom:"Other OpenAI-compatible service",none:"No model (keyword matching only)"};
 function Settings(){
   const c=S.settings;
   if(!c){api("/api/settings").then(r=>{S.settings=r;S.form={...r.model,api_key:""};S.force=true;render()}).catch(e=>{S.err=e.message;S.force=true;render()});return `<p class="tab muted">Loading…</p>`}
   const f=S.form,p=c.profile,list=v=>esc((v||[]).join(", "));
   const field=(k,label,type="text",ph="")=>`<label>${label}<input data-m="${k}" type="${type}" value="${esc(f[k])}" placeholder="${esc(ph)}"></label>`;
+  const freeKey={gemini:["https://aistudio.google.com/apikey","Sign in with your Google account, press <b>Create API key</b>, and paste it here. No credit card needed."],
+    groq:["https://console.groq.com/keys","Make a free Groq account (Google sign-in works), create a key, and paste it here. Very fast."],
+    openrouter:["https://openrouter.ai/keys","Make a free OpenRouter account (Google sign-in works), create a key, and paste it here. Only models ending in :free cost nothing."]};
+  const free=k=>`<p><a class="btn" href="${freeKey[k][0]}" target="_blank" rel="noopener">Get a free key ↗</a></p><p class="muted">${freeKey[k][1]}</p>`
+    +field("api_key","API key"+(f.has_key?" (saved; leave blank to keep)":""),"password")
+    +`<label>Model <div class="row"><select data-m="model" style="flex:1"><option value="">Default (recommended)</option>${[...new Set([f.model,...(S.freeModels||[])].filter(Boolean))].map(m=>`<option ${m===f.model?"selected":""}>${esc(m)}</option>`).join("")}</select><button data-free-models>Find models</button></div></label>`;
   const modelFields={
+    gemini:free("gemini"),groq:free("groq"),openrouter:free("openrouter"),
     claude:field("api_key","API key"+(f.has_key?" (saved; leave blank to keep)":""),"password","sk-ant-...")+field("model","Model (optional)","text","claude-opus-5-5")+`<p class="muted">Get a key at <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>.</p>`,
     openai:field("api_key","API key"+(f.has_key?" (saved; leave blank to keep)":""),"password","sk-...")+field("model","Model","text","gpt-5"),
     ollama:`<label>Model <div class="row"><select data-m="model" style="flex:1">${[...new Set([f.model,...(S.ollama||[])].filter(Boolean))].map(m=>`<option ${m===f.model?"selected":""}>${esc(m)}</option>`).join("")||"<option value=''>Press Find models</option>"}</select><button data-ollama>Find models</button></div></label>
@@ -288,7 +295,8 @@ function Settings(){
   <div class="card"><h3>2 · AI model</h3><p class="muted">Now using <b>${esc(c.active)}</b>.</p>
     <label>Type<select data-m="kind">${Object.entries(KINDS).map(([k,v])=>`<option value="${k}" ${k===f.kind?"selected":""}>${v}</option>`).join("")}</select></label>
     ${modelFields[f.kind]||""}
-    <div class="row"><button class="primary" data-save-model>Save model</button><span class="muted" id="model-note"></span></div></div>
+    ${f.kind==="none"?"":field("fallbacks","Backup models if this one hits its free limit","text","blank = your other saved free keys · off · or groq:llama-3.3-70b-versatile, ollama:llama3.1")}
+    <div class="row"><button class="primary" data-save-model>Save model</button><button data-test-model>Test connection</button><span class="muted" id="model-note"></span></div></div>
   <div class="card"><h3>3 · Your profile</h3><p class="muted">Filled in from your resume. Fix anything that's wrong; the agents rely on it.</p>
     <form id="profile" class="grid2">
       <label>Name<input name="name" value="${esc(p.name)}"></label><label>School<input name="school" value="${esc(p.school)}"></label>
@@ -314,9 +322,13 @@ function bind(){
   const sk=$("[data-save-keys]");
   if(sk)sk.onclick=async()=>{const keys={};document.querySelectorAll("[data-key]").forEach(i=>keys[i.dataset.key]=i.value);
     try{S.settings=await api("/api/settings/keys",{method:"PUT",body:JSON.stringify({keys})});S.force=true;render();set("#keys-note","Saved.")}catch(e){set("#keys-note",e.message)}};
-  document.querySelectorAll("[data-m]").forEach(el=>el.oninput=el.onchange=()=>{S.form[el.dataset.m]=el.value;if(el.dataset.m==="kind"){S.form.model="";S.form.base_url="";S.form.has_key=false;S.force=true;render()}});
+  document.querySelectorAll("[data-m]").forEach(el=>el.oninput=el.onchange=()=>{S.form[el.dataset.m]=el.value;if(el.dataset.m==="kind"){S.freeModels=[];S.form.model="";S.form.base_url="";S.form.has_key=false;S.force=true;render()}});
   const ol=document.querySelector("[data-ollama]");
   if(ol)ol.onclick=async()=>{try{S.ollama=await api("/api/ollama-models");if(!S.form.model&&S.ollama[0])S.form.model=S.ollama[0];S.force=true;render();if(!S.ollama.length)set("#model-note","Ollama has no models yet. Run: ollama pull llama3.1")}catch(e){set("#model-note",e.message)}};
+  const fm=$("[data-free-models]");
+  if(fm)fm.onclick=async()=>{set("#model-note","Asking the service…");try{S.freeModels=await api("/api/free-models",{method:"POST",body:JSON.stringify({kind:S.form.kind,api_key:S.form.api_key||""})});S.force=true;render();set("#model-note",`${S.freeModels.length} models available.`)}catch(e){set("#model-note",e.message)}};
+  const tm=$("[data-test-model]");
+  if(tm)tm.onclick=async()=>{tm.disabled=true;set("#model-note","Testing the saved model…");try{const r=await api("/api/settings/test",{method:"POST"});set("#model-note",`Works. ${r.model} answered.`)}catch(e){set("#model-note",e.message)}tm.disabled=false};
   const sm=document.querySelector("[data-save-model]");
   if(sm)sm.onclick=async()=>{try{const r=await api("/api/settings/model",{method:"PUT",body:JSON.stringify(S.form)});S.settings=r;S.form={...r.model,api_key:""};S.force=true;render();set("#model-note","Saved.");refresh()}catch(e){set("#model-note",e.message)}};
   const up=document.querySelector("[data-upload]"),file=$("#resume-file");

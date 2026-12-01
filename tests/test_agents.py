@@ -236,7 +236,7 @@ def setup_client(tmp_path, monkeypatch):
 def test_model_form_round_trip_hides_key_and_keeps_it_when_blank(setup_client, tmp_path):
     r = setup_client.put("/api/settings/model", json={"kind": "claude", "api_key": "sk-ant-secret"})
     assert r.status_code == 200
-    assert r.json()["model"] == {"kind": "claude", "model": "", "base_url": "", "has_key": True}
+    assert r.json()["model"] == {"kind": "claude", "model": "", "base_url": "", "has_key": True, "fallbacks": ""}
     assert "sk-ant-secret" not in r.text  # the key never comes back to the page
     assert setup_client.get("/api/state").json()["model"]["provider"] == "anthropic"
 

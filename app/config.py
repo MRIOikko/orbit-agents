@@ -10,7 +10,7 @@ from pathlib import Path
 
 BUNDLE = Path(getattr(sys, "_MEIPASS", Path(__file__).parent.parent))  # templates shipped with the app
 PROVIDER_KEYS = ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY")  # for per-agent models
-SETTINGS_KEYS = ("LLM_PROVIDER", "LLM_MODEL", "LLM_BASE_URL", "LLM_API_KEY", "ANTHROPIC_API_KEY") + PROVIDER_KEYS
+SETTINGS_KEYS = ("LLM_PROVIDER", "LLM_MODEL", "LLM_BASE_URL", "LLM_API_KEY", "ANTHROPIC_API_KEY", "LLM_FALLBACKS") + PROVIDER_KEYS
 
 
 def home() -> Path:

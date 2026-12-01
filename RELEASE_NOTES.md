@@ -1,5 +1,10 @@
 **Install:** download `Orbit.Agents.Setup.<version>.exe` below and run it. Windows SmartScreen may warn you because the app isn't code-signed. Click **More info**, then **Run anyway**. Then open **Settings** in the app to upload your resume and choose an AI model.
 
+**New in 0.4.0**
+- **Free AI models with your Google account:** choose *Free · Google Gemini* in Settings, press *Get a free key*, sign in with Google and paste the key. Groq and OpenRouter free models work the same way, and Ollama needs no account at all.
+- **Test connection:** check the model works before running agents, with plain-English errors (bad key, rate limit, wrong model name).
+- **Automatic backup models:** when a free model hits its rate limit, the app switches to your next free model instead of failing the run.
+
 **What's included**
 - **REU Scanner:** ranks every active NSF REU Site against your resume and profile.
 - **REU, Internship and Scholarship Appliers:** draft applications into Review. Nothing is submitted for you.
