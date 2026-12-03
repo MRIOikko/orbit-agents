@@ -23,7 +23,7 @@ Get the latest installer for Windows or macOS from **[Releases](../../releases/l
 2. Run the installer. Windows SmartScreen may warn you because the app isn't code-signed. Click **More info**, then **Run anyway**.
 3. Open **Orbit Agents** from the Start menu and go to **Settings**:
    1. **Upload your resume (PDF).** The AI reads it and fills in your profile.
-   2. **Choose an AI model.** You can paste a Claude or OpenAI API key, or pick a free local model from Ollama.
+   2. **Choose an AI model.** The free options come first: Google Gemini (sign in with your Google account at AI Studio and create a key), Groq, OpenRouter free models, or Ollama on your own computer. You can also paste a Claude or OpenAI API key. Press **Test connection** to check it works.
    3. **Check your profile.** Fix anything wrong and set your citizenship, since most REUs require US citizenship or permanent residency.
 
 Your files stay in `Documents\Orbit Agents` on your computer. The only exception is what the AI model you choose reads.
@@ -47,8 +47,15 @@ Choose a model in the Settings tab. These are the matching `settings.env` values
 | Claude | `LLM_PROVIDER=anthropic`, `ANTHROPIC_API_KEY=...` (optional `LLM_MODEL`, default `claude-opus-5-5`) |
 | OpenAI | `LLM_PROVIDER=openai`, `LLM_API_KEY=...`, `LLM_MODEL=gpt-5` |
 | Ollama (local, free) | `LLM_PROVIDER=openai`, `LLM_BASE_URL=http://localhost:11434/v1`, `LLM_MODEL=llama3.1` |
-| Gemini, OpenRouter, LM Studio | `LLM_PROVIDER=openai` + that service's OpenAI-compatible `LLM_BASE_URL`, key and model |
+| Google Gemini (free tier) | `LLM_PROVIDER=gemini`, `GEMINI_API_KEY=...` (optional `LLM_MODEL`, default `gemini-flash-latest`) |
+| Groq (free tier) | `LLM_PROVIDER=groq`, `GROQ_API_KEY=...` (default `llama-3.3-70b-versatile`) |
+| OpenRouter (free models) | `LLM_PROVIDER=openrouter`, `OPENROUTER_API_KEY=...` (pick a model ending in `:free`) |
+| LM Studio or another service | `LLM_PROVIDER=openai` + that service's OpenAI-compatible `LLM_BASE_URL`, key and model |
 | No model | `LLM_PROVIDER=none` (the scanner ranks by keywords only, and drafting is off) |
+
+**Why not the free ChatGPT or Claude website?** Those are chat websites, not APIs, and their terms don't allow other apps to drive them. Gemini, Groq and OpenRouter give you a real free API key instead.
+
+**Backup models.** Free tiers limit how many requests you can make per minute and per day. When the main model hits its limit (or the service is down), the app moves on to a backup and rests the limited model for 10 minutes. By default the backups are the other free services you saved keys for, but only when your main model is itself a free cloud service: if you chose Ollama or a paid model, nothing is sent to another company unless you list it. Set your own list in Settings (`LLM_FALLBACKS=groq:llama-3.3-70b-versatile, ollama:llama3.1`) or turn it off (`LLM_FALLBACKS=off`). A wrong key or a refusal is never hidden by switching models. An agent with its own model falls back to the Settings model.
 
 ## Using it
 
@@ -69,7 +76,7 @@ Each agent can use its own model, written as `provider:model`. Leave it blank to
 |---|---|---|
 | `ollama:llama3.1` | Free, runs on your computer | none |
 | `groq:llama-3.3-70b-versatile` | Free tier | Settings → Free model keys |
-| `gemini:gemini-2.5-flash` | Free tier | Settings → Free model keys |
+| `gemini:gemini-flash-latest` | Free tier | Settings → Free model keys |
 | `openrouter:meta-llama/llama-3.3-70b-instruct:free` | Free models | Settings → Free model keys |
 | `claude:claude-opus-5-5`, `openai:gpt-5` | Paid | Claude key in Settings, or the OpenAI key field |
 
