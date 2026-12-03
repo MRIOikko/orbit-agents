@@ -7,11 +7,19 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write  # attach the installer to the release
+  contents: write  # attach the installers to the release
 
 jobs:
   build:
-    runs-on: windows-latest
+    # PyInstaller can't cross-compile, so each installer is built on its own OS and CPU type.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: windows-x64, files: "desktop/release/*.exe" }
+          - { os: macos-latest, name: mac-arm64, files: "desktop/release/*.dmg" }     # Apple Silicon (M1 and newer)
+          - { os: macos-15-intel, name: mac-x64, files: "desktop/release/*.dmg" }     # Intel Macs
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -26,12 +34,14 @@ jobs:
         run: pytest -q
 
       - name: Build backend
+        shell: bash
         run: >
-          pyinstaller --noconfirm --onedir --noconsole --name orbit-backend
-          --add-data "static;static"
-          --add-data "app/data;app/data"
-          --add-data "profile.example.json;."
-          --add-data "settings.env.example;."
+          pyinstaller --noconfirm --onedir --name orbit-backend
+          ${{ runner.os == 'Windows' && '--noconsole' || '' }}
+          --add-data "static:static"
+          --add-data "app/data:app/data"
+          --add-data "profile.example.json:."
+          --add-data "settings.env.example:."
           --collect-submodules uvicorn
           launcher.py
 
@@ -41,14 +51,16 @@ jobs:
 
       - name: Build installer
         working-directory: desktop
+        env:
+          CSC_FOR_PULL_REQUEST: "true"  # macOS ad-hoc signing uses no secrets, so PR builds are signed like releases
         run: |
           npm ci
           npm run dist
 
       - uses: actions/upload-artifact@v4
         with:
-          name: OrbitAgents-Setup
-          path: desktop/release/*.exe
+          name: OrbitAgents-${{ matrix.name }}
+          path: ${{ matrix.files }}
 
   android:
     runs-on: ubuntu-latest  # comes with the Android SDK
@@ -76,8 +88,7 @@ jobs:
           name: OrbitAgents-Android
           path: OrbitAgents-Android.apk
 
-  # Bumping "version" in desktop/package.json and pushing to main publishes a new release
-  # with the Windows installer and the Android APK.
+  # Bumping "version" in desktop/package.json and pushing to main publishes a new release.
   release:
     needs: [build, android]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -97,7 +108,6 @@ jobs:
       - uses: actions/download-artifact@v4
         if: steps.version.outputs.new == 'true'
         with:
-          path: dist
           merge-multiple: true
 
       - name: Publish release
@@ -108,6 +118,4 @@ jobs:
           name: Orbit Agents ${{ steps.version.outputs.tag }}
           target_commitish: ${{ github.sha }}
           body_path: RELEASE_NOTES.md
-          files: |
-            dist/*.exe
-            dist/*.apk
+          files: installers/*

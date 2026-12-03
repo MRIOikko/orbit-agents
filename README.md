@@ -15,7 +15,7 @@ A desktop app that finds research programs (NSF REUs) that fit you and helps you
 
 ## Download
 
-Get the latest Windows installer and Android app from **[Releases](../../releases/latest)**.
+Get the latest installer for Windows or macOS, and the Android app, from **[Releases](../../releases/latest)**.
 
 ## Install the desktop app (Windows)
 
@@ -23,12 +23,20 @@ Get the latest Windows installer and Android app from **[Releases](../../release
 2. Run the installer. Windows SmartScreen may warn you because the app isn't code-signed. Click **More info**, then **Run anyway**.
 3. Open **Orbit Agents** from the Start menu and go to **Settings**:
    1. **Upload your resume (PDF).** The AI reads it and fills in your profile.
-   2. **Choose an AI model.** You can paste a Claude or OpenAI API key, or pick a free local model from Ollama.
+   2. **Choose an AI model.** The free options come first: Google Gemini (sign in with your Google account at AI Studio and create a key), Groq, OpenRouter free models, or Ollama on your own computer. You can also paste a Claude or OpenAI API key. Press **Test connection** to check it works.
    3. **Check your profile.** Fix anything wrong and set your citizenship, since most REUs require US citizenship or permanent residency.
 
 Your files stay in `Documents\Orbit Agents` on your computer. The only exception is what the AI model you choose reads.
 
 Close the window, or press **Shut down**, to stop everything.
+
+## Install the desktop app (macOS)
+
+1. From **Releases**, download the `.dmg` for your Mac: `mac-arm64` for Apple Silicon (M1 or newer), `mac-x64` for Intel. To check, open the Apple menu, then **About This Mac**, and look at **Chip** (Apple) or **Processor** (Intel).
+2. Open the `.dmg` and drag **Orbit Agents** into **Applications**.
+3. The app isn't notarized by Apple, so the first launch is blocked with "Apple could not verify…". Click **Done**, open **System Settings**, then **Privacy & Security**, scroll down and click **Open Anyway** next to Orbit Agents, and confirm. You only do this once.
+   If you prefer Terminal: `xattr -dr com.apple.quarantine "/Applications/Orbit Agents.app"`.
+4. Allow access to your Documents folder when asked. Your files stay in `~/Documents/Orbit Agents`.
 
 ## Android app (phone companion)
 
@@ -51,8 +59,15 @@ Choose a model in the Settings tab. These are the matching `settings.env` values
 | Claude | `LLM_PROVIDER=anthropic`, `ANTHROPIC_API_KEY=...` (optional `LLM_MODEL`, default `claude-opus-5-5`) |
 | OpenAI | `LLM_PROVIDER=openai`, `LLM_API_KEY=...`, `LLM_MODEL=gpt-5` |
 | Ollama (local, free) | `LLM_PROVIDER=openai`, `LLM_BASE_URL=http://localhost:11434/v1`, `LLM_MODEL=llama3.1` |
-| Gemini, OpenRouter, LM Studio | `LLM_PROVIDER=openai` + that service's OpenAI-compatible `LLM_BASE_URL`, key and model |
+| Google Gemini (free tier) | `LLM_PROVIDER=gemini`, `GEMINI_API_KEY=...` (optional `LLM_MODEL`, default `gemini-flash-latest`) |
+| Groq (free tier) | `LLM_PROVIDER=groq`, `GROQ_API_KEY=...` (default `llama-3.3-70b-versatile`) |
+| OpenRouter (free models) | `LLM_PROVIDER=openrouter`, `OPENROUTER_API_KEY=...` (pick a model ending in `:free`) |
+| LM Studio or another service | `LLM_PROVIDER=openai` + that service's OpenAI-compatible `LLM_BASE_URL`, key and model |
 | No model | `LLM_PROVIDER=none` (the scanner ranks by keywords only, and drafting is off) |
+
+**Why not the free ChatGPT or Claude website?** Those are chat websites, not APIs, and their terms don't allow other apps to drive them. Gemini, Groq and OpenRouter give you a real free API key instead.
+
+**Backup models.** Free tiers limit how many requests you can make per minute and per day. When the main model hits its limit (or the service is down), the app moves on to a backup and rests the limited model for 10 minutes. By default the backups are the other free services you saved keys for, but only when your main model is itself a free cloud service: if you chose Ollama or a paid model, nothing is sent to another company unless you list it. Set your own list in Settings (`LLM_FALLBACKS=groq:llama-3.3-70b-versatile, ollama:llama3.1`) or turn it off (`LLM_FALLBACKS=off`). A wrong key or a refusal is never hidden by switching models. An agent with its own model falls back to the Settings model.
 
 ## Using it
 
@@ -73,7 +88,7 @@ Each agent can use its own model, written as `provider:model`. Leave it blank to
 |---|---|---|
 | `ollama:llama3.1` | Free, runs on your computer | none |
 | `groq:llama-3.3-70b-versatile` | Free tier | Settings → Free model keys |
-| `gemini:gemini-2.5-flash` | Free tier | Settings → Free model keys |
+| `gemini:gemini-flash-latest` | Free tier | Settings → Free model keys |
 | `openrouter:meta-llama/llama-3.3-70b-instruct:free` | Free models | Settings → Free model keys |
 | `claude:claude-opus-5-5`, `openai:gpt-5` | Paid | Claude key in Settings, or the OpenAI key field |
 
@@ -89,7 +104,7 @@ python launcher.py                 # browser mode, using files in this folder
 cd desktop && npm install && npm start   # desktop window, using your system Python
 ```
 
-`.github/workflows/build.yml` builds the installer on Windows and the Android APK on Ubuntu (`android/`, a single-activity WebView app; `cd android && gradle testDebugUnitTest assembleDebug` with the Android SDK installed). It packages the Python backend with PyInstaller and the desktop shell with electron-builder. To publish a release, bump `version` in `desktop/package.json` and push to `main`. The workflow then creates the release and attaches the installer and APK, using `RELEASE_NOTES.md` as the notes.
+`.github/workflows/build.yml` builds the Windows installer and two macOS disk images (Apple Silicon and Intel), each on its own GitHub runner, plus the Android APK (`android/`, a single-activity WebView app; `cd android && gradle testDebugUnitTest assembleDebug` with the Android SDK installed). It packages the Python backend with PyInstaller and the desktop shell with electron-builder. To publish a release, bump `version` in `desktop/package.json` and push to `main`. The workflow then creates the release and attaches the installers and APK, using `RELEASE_NOTES.md` as the notes.
 
 ## Notes
 

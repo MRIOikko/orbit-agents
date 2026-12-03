@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import sys
+import urllib.error
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
@@ -45,11 +46,17 @@ class ProviderKeys(BaseModel):
     keys: dict[str, str]
 
 
+class FreeModels(BaseModel):
+    kind: str  # gemini | groq | openrouter
+    api_key: str = ""  # blank uses the saved key
+
+
 class ModelChoice(BaseModel):
-    kind: str  # claude | openai | ollama | custom | none
+    kind: str  # gemini | groq | openrouter | claude | openai | ollama | custom | none
     model: str = ""
     base_url: str = ""
     api_key: str = ""  # blank keeps the saved key
+    fallbacks: str = ""  # blank = other saved free keys, "off", or "provider:model, ..."
 
 
 class Resume(BaseModel):
@@ -239,6 +246,7 @@ def create_app(store: Store | None = None, llm: llm_mod.LLM | None = None, profi
 
     def reload_model():
         config.load_settings(config.home() / "settings.env", override=True)
+        llm_mod._resting.clear()  # a new key or model deserves a fresh try
         app.state.llm = llm_mod.from_env()
 
     @app.get("/api/settings")
@@ -251,7 +259,8 @@ def create_app(store: Store | None = None, llm: llm_mod.LLM | None = None, profi
     @app.put("/api/settings/model")
     def put_model(choice: ModelChoice):
         try:
-            setup.write_model_settings(config.home() / "settings.env", choice.kind, choice.model, choice.base_url, choice.api_key)
+            setup.write_model_settings(config.home() / "settings.env", choice.kind, choice.model, choice.base_url, choice.api_key,
+                                       choice.fallbacks)
         except ValueError as e:
             raise HTTPException(400, str(e))
         reload_model()
@@ -271,6 +280,32 @@ def create_app(store: Store | None = None, llm: llm_mod.LLM | None = None, profi
             raise HTTPException(400, str(e))
         reload_model()
         return get_settings()
+
+    @app.post("/api/free-models")
+    def list_free_models(body: FreeModels):
+        if body.kind not in setup.FREE:
+            raise HTTPException(400, f"Unknown free service: {body.kind}")
+        key = body.api_key.strip() or os.getenv(setup.key_name(body.kind), "")
+        if not key:
+            raise HTTPException(400, "Paste your key first.")
+        try:
+            return setup.free_models(body.kind, key)
+        except urllib.error.HTTPError as e:
+            raise HTTPException(400, "That key was rejected." if e.code in (400, 401, 403) else f"The service said {e.code}.")
+        except OSError:
+            raise HTTPException(400, "Couldn't reach the service. Check your internet connection.")
+
+    @app.post("/api/settings/test")
+    def test_model():
+        """Send a tiny prompt to the saved model so you know it works before running agents."""
+        m = model()
+        if not m.enabled:
+            raise HTTPException(400, "No model chosen yet.")
+        try:
+            reply = m.complete('Reply with only this JSON: {"ok": true}', "ping")
+        except Exception as e:  # noqa: BLE001 - any provider error should become a readable message
+            raise HTTPException(400, f"{m.name}:{m.model} failed: {llm_mod.explain(e)}")
+        return {"ok": True, "model": getattr(m, "last", "") or f"{m.name}:{m.model}", "reply": reply[:200]}
 
     @app.get("/api/ollama-models")
     def list_ollama(base_url: str = setup.OLLAMA_URL):
