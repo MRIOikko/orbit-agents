@@ -15,7 +15,7 @@ A desktop app that finds research programs (NSF REUs) that fit you and helps you
 
 ## Download
 
-Get the latest installer for Windows or macOS from **[Releases](../../releases/latest)**.
+Get the latest installer for Windows or macOS, and the Android app, from **[Releases](../../releases/latest)**.
 
 ## Install the desktop app (Windows)
 
@@ -37,6 +37,18 @@ Close the window, or press **Shut down**, to stop everything.
 3. The app isn't notarized by Apple, so the first launch is blocked with "Apple could not verify…". Click **Done**, open **System Settings**, then **Privacy & Security**, scroll down and click **Open Anyway** next to Orbit Agents, and confirm. You only do this once.
    If you prefer Terminal: `xattr -dr com.apple.quarantine "/Applications/Orbit Agents.app"`.
 4. Allow access to your Documents folder when asked. Your files stay in `~/Documents/Orbit Agents`.
+
+## Android app (phone companion)
+
+The Android app is a remote control for Orbit running on your PC. Your agents, model keys and files stay on the PC; the phone shows the same station over your Wi-Fi.
+
+1. On the PC, open **Settings → Phone access** and press **Turn on**. If Windows asks, allow access on **Private networks**.
+2. Download `OrbitAgents-Android.apk` from Releases (or the **OrbitAgents-Android** artifact of the latest Actions run) and open it on your phone. Android will ask you to allow installing apps from your browser or files app.
+3. Enter the address and code shown on the PC. Use the **⋮** menu to reload or change PCs.
+
+Your phone and PC must be on the same Wi-Fi. Away from home, install [Tailscale](https://tailscale.com) (free) on both and use the PC's Tailscale address. The connection is plain HTTP, so on shared networks (campus Wi-Fi) prefer Tailscale, which encrypts it. **New code** unpairs every phone; **Turn off** locks them out at once. No app? Open the link shown in Settings in your phone's browser.
+
+The APK is signed with a CI debug key that changes between builds, so to update you may need to uninstall the old version first.
 
 ## Models
 
@@ -92,7 +104,7 @@ python launcher.py                 # browser mode, using files in this folder
 cd desktop && npm install && npm start   # desktop window, using your system Python
 ```
 
-`.github/workflows/build.yml` builds the Windows installer and two macOS disk images (Apple Silicon and Intel), each on its own GitHub runner. It packages the Python backend with PyInstaller and the desktop shell with electron-builder. To publish a release, bump `version` in `desktop/package.json` and push to `main`. The workflow then creates the release and attaches the installers, using `RELEASE_NOTES.md` as the notes.
+`.github/workflows/build.yml` builds the Windows installer and two macOS disk images (Apple Silicon and Intel), each on its own GitHub runner, plus the Android APK (`android/`, a single-activity WebView app; `cd android && gradle testDebugUnitTest assembleDebug` with the Android SDK installed). It packages the Python backend with PyInstaller and the desktop shell with electron-builder. To publish a release, bump `version` in `desktop/package.json` and push to `main`. The workflow then creates the release and attaches the installers and APK, using `RELEASE_NOTES.md` as the notes.
 
 ## Notes
 

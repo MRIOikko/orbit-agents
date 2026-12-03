@@ -9,10 +9,10 @@ import urllib.error
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
-from app import config, setup
+from app import config, phone, setup
 from app import llm as llm_mod
 from app.agents import applier, custom, finders, reu_scanner
 from app.profile import load_profile
@@ -63,6 +63,16 @@ class Resume(BaseModel):
     data: str  # base64 PDF
 
 
+class PhoneToggle(BaseModel):
+    on: bool
+    new_code: bool = False  # unpairs every phone
+
+
+NOT_PAIRED = """<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+<body style="background:#070d0b;color:#cfe8dc;font-family:monospace;padding:24px">
+<h3>Not paired</h3><p>Open Orbit on your PC, go to Settings &rarr; Phone access, and enter the address and code shown there.</p>"""
+
+
 class Decision(BaseModel):
     status: str  # approved | rejected
     content: dict | None = None  # your edited draft
@@ -76,7 +86,7 @@ def run_quietly(*args):
         pass
 
 
-def create_app(store: Store | None = None, llm: llm_mod.LLM | None = None, profile_loader=load_profile, on_shutdown=None) -> FastAPI:
+def create_app(store: Store | None = None, llm: llm_mod.LLM | None = None, profile_loader=load_profile, on_shutdown=None, start_phone=None) -> FastAPI:
     app = FastAPI(title="Orbit Agents")
     app.state.store = store or Store(os.getenv("ORBIT_DB", "orbit.db"))
     app.state.llm = llm or llm_mod.from_env()
@@ -84,10 +94,30 @@ def create_app(store: Store | None = None, llm: llm_mod.LLM | None = None, profi
 
     @app.middleware("http")
     async def same_app_only(request: Request, call_next):
+        if request.scope.get("orbit_phone"):  # came in over Wi-Fi through the phone server
+            denied = phone_gate(request)
+            if denied:
+                return denied
         # Changes need a custom header, which other websites can't send without a CORS preflight we never allow.
         if request.method not in ("GET", "HEAD") and request.headers.get("x-orbit") != "1":
             return JSONResponse({"detail": "Missing X-Orbit header"}, status_code=403)
         return await call_next(request)
+
+    def phone_gate(request: Request):
+        """None lets the request through; otherwise the response that refuses it."""
+        home, path = config.home(), request.url.path
+        if path == "/pair":
+            code = request.query_params.get("code")
+            if not phone.matches(home, code):
+                return HTMLResponse(NOT_PAIRED, status_code=403)
+            r = RedirectResponse("/", status_code=303)
+            r.set_cookie(phone.COOKIE, phone.normalize(code), max_age=365 * 86400, httponly=True, samesite="strict")
+            return r
+        if not phone.matches(home, request.cookies.get(phone.COOKIE)):
+            return JSONResponse({"detail": "Not paired"}, 401) if path.startswith("/api/") else HTMLResponse(NOT_PAIRED, 401)
+        if path.startswith(phone.PC_ONLY):
+            return JSONResponse({"detail": "Only available on the PC"}, 403)
+        return None
 
     def model() -> llm_mod.LLM:
         return app.state.llm  # replaced when you save new settings
@@ -314,6 +344,31 @@ def create_app(store: Store | None = None, llm: llm_mod.LLM | None = None, profi
             raise HTTPException(400, f"Open this folder yourself: {config.home()}")
         os.startfile(config.home())  # noqa: Windows-only
         return {"opened": True}
+
+    def phone_status():
+        code = phone.get_code(config.home())
+        return {"on": bool(code), "code": phone.pretty(code) if code else "", "address": f"{phone.lan_ip()}:{phone.PORT}"}
+
+    @app.get("/api/phone")
+    def get_phone():
+        return phone_status()
+
+    @app.put("/api/phone")
+    def set_phone(t: PhoneToggle):
+        home = config.home()
+        if not t.on:
+            phone.disable(home)
+            s.log("station", "Phone access turned off")
+            return phone_status()
+        if not start_phone:
+            raise HTTPException(400, "Phone access is only available when started from the launcher")
+        if t.new_code or not phone.get_code(home):
+            phone.new_code(home)
+        if not start_phone():
+            phone.disable(home)
+            raise HTTPException(500, f"Couldn't listen on port {phone.PORT}. Is another program using it? Details are in orbit.log.")
+        s.log("station", "Phone access turned on" + (" with a new code" if t.new_code else ""))
+        return phone_status()
 
     @app.post("/api/shutdown")
     def shutdown():

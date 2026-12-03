@@ -4,6 +4,7 @@
 - **Free AI models with your Google account:** choose *Free · Google Gemini* in Settings, press *Get a free key*, sign in with Google and paste the key. Groq and OpenRouter free models work the same way, and Ollama needs no account at all.
 - **Test connection:** check the model works before running agents, with plain-English errors (bad key, rate limit, wrong model name).
 - **Automatic backup models:** when a free model hits its rate limit, the app switches to your next free model instead of failing the run.
+- **Android phone companion:** download `OrbitAgents-Android.apk` below and open it on your phone. Turn on **Settings → Phone access** on your PC and enter the address and code it shows. Everything still runs on your PC.
 
 **What's included**
 - **REU Scanner:** ranks every active NSF REU Site against your resume and profile.

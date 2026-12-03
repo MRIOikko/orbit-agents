@@ -271,7 +271,7 @@ function Review(){
 const KINDS={gemini:"Free · Google Gemini (sign in with Google)",groq:"Free · Groq",openrouter:"Free · OpenRouter free models",ollama:"Free · Ollama (runs on your computer, no account)",claude:"Claude (API key)",openai:"OpenAI (API key)",custom:"Other OpenAI-compatible service",none:"No model (keyword matching only)"};
 function Settings(){
   const c=S.settings;
-  if(!c){api("/api/settings").then(r=>{S.settings=r;S.form={...r.model,api_key:""};S.force=true;render()}).catch(e=>{S.err=e.message;S.force=true;render()});return `<p class="tab muted">Loading…</p>`}
+  if(!c){Promise.all([api("/api/settings"),api("/api/phone").catch(()=>null)]).then(([r,ph])=>{S.phone=ph;S.settings=r;S.form={...r.model,api_key:""};S.force=true;render()}).catch(e=>{S.err=e.message;S.force=true;render()});return `<p class="tab muted">Loading…</p>`}
   const f=S.form,p=c.profile,list=v=>esc((v||[]).join(", "));
   const field=(k,label,type="text",ph="")=>`<label>${label}<input data-m="${k}" type="${type}" value="${esc(f[k])}" placeholder="${esc(ph)}"></label>`;
   const freeKey={gemini:["https://aistudio.google.com/apikey","Sign in with your Google account, press <b>Create API key</b>, and paste it here. No credit card needed."],
@@ -311,7 +311,15 @@ function Settings(){
     ${[["GROQ_API_KEY","Groq","https://console.groq.com/keys"],["GEMINI_API_KEY","Google Gemini","https://aistudio.google.com/apikey"],["OPENROUTER_API_KEY","OpenRouter","https://openrouter.ai/keys"],["OPENAI_API_KEY","OpenAI (paid)","https://platform.openai.com/api-keys"]].map(([k,n,u])=>
       `<label>${n} key${c.keys&&c.keys[k]?" (saved; leave blank to keep)":""} · <a href="${u}" target="_blank" rel="noopener">get one</a><input data-key="${k}" type="password"></label>`).join("")}
     <div class="row"><button class="primary" data-save-keys>Save keys</button><span class="muted" id="keys-note"></span></div></div>
+  ${S.phone?phoneCard(S.phone):""}
   <div class="card"><p class="muted">Your files are stored in <b>${esc(c.home)}</b> and never leave your computer, except what the AI model you choose reads.</p><button data-open>Open data folder</button></div></div>`;
+}
+function phoneCard(p){ // hidden on the phone itself: /api/phone answers only on the PC
+  const link=`http://${p.address}/pair?code=${p.code}`;
+  return `<div class="card"><h3>5 · Phone access</h3>${p.on?`<p>On. In the Orbit Android app, enter<br>Address: <b>${esc(p.address)}</b><br>Code: <b>${esc(p.code)}</b></p>
+    <p class="muted">No app? Open <code>${esc(link)}</code> in your phone's browser. Your phone must be on the same Wi-Fi (or use Tailscale when away). If Windows asks, allow access on Private networks.</p>
+    <div class="row"><button data-phone="new">New code (unpairs phones)</button><button data-phone="off">Turn off</button><span class="muted" id="phone-note"></span></div>`
+  :`<p class="muted">Use Orbit from your Android phone while this PC is running.</p><div class="row"><button class="primary" data-phone="on">Turn on</button><span class="muted" id="phone-note"></span></div>`}</div>`;
 }
 function Log(){
   return `<div class="tab"><table>${(S.data.log||[]).map(l=>`<tr><td class="muted">${esc(l.ts)}</td><td>${esc(l.agent)}</td><td>${esc(l.msg)}</td></tr>`).join("")||"<tr><td class=muted>Empty.</td></tr>"}</table></div>`;
@@ -319,6 +327,8 @@ function Log(){
 const act=async f=>{S.err="";try{await f()}catch(e){S.err=e.message}refresh()};
 function bind(){
   const set=(id,t)=>{const el=$(id);if(el)el.textContent=t};
+  document.querySelectorAll("[data-phone]").forEach(b=>b.onclick=async()=>{const m=b.dataset.phone;
+    try{S.phone=await api("/api/phone",{method:"PUT",body:JSON.stringify({on:m!=="off",new_code:m==="new"})});S.force=true;render()}catch(e){set("#phone-note",e.message)}});
   const sk=$("[data-save-keys]");
   if(sk)sk.onclick=async()=>{const keys={};document.querySelectorAll("[data-key]").forEach(i=>keys[i.dataset.key]=i.value);
     try{S.settings=await api("/api/settings/keys",{method:"PUT",body:JSON.stringify({keys})});S.force=true;render();set("#keys-note","Saved.")}catch(e){set("#keys-note",e.message)}};
