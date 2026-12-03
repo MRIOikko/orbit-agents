@@ -15,7 +15,7 @@ A desktop app that finds research programs (NSF REUs) that fit you and helps you
 
 ## Download
 
-Get the latest Windows installer from **[Releases](../../releases/latest)**.
+Get the latest installer for Windows or macOS from **[Releases](../../releases/latest)**.
 
 ## Install the desktop app (Windows)
 
@@ -29,6 +29,14 @@ Get the latest Windows installer from **[Releases](../../releases/latest)**.
 Your files stay in `Documents\Orbit Agents` on your computer. The only exception is what the AI model you choose reads.
 
 Close the window, or press **Shut down**, to stop everything.
+
+## Install the desktop app (macOS)
+
+1. From **Releases**, download the `.dmg` for your Mac: `mac-arm64` for Apple Silicon (M1 or newer), `mac-x64` for Intel. To check, open the Apple menu, then **About This Mac**, and look at **Chip** (Apple) or **Processor** (Intel).
+2. Open the `.dmg` and drag **Orbit Agents** into **Applications**.
+3. The app isn't notarized by Apple, so the first launch is blocked with "Apple could not verify…". Click **Done**, open **System Settings**, then **Privacy & Security**, scroll down and click **Open Anyway** next to Orbit Agents, and confirm. You only do this once.
+   If you prefer Terminal: `xattr -dr com.apple.quarantine "/Applications/Orbit Agents.app"`.
+4. Allow access to your Documents folder when asked. Your files stay in `~/Documents/Orbit Agents`.
 
 ## Models
 
@@ -77,7 +85,7 @@ python launcher.py                 # browser mode, using files in this folder
 cd desktop && npm install && npm start   # desktop window, using your system Python
 ```
 
-`.github/workflows/build.yml` builds the installer on Windows. It packages the Python backend with PyInstaller and the desktop shell with electron-builder. To publish a release, bump `version` in `desktop/package.json` and push to `main`. The workflow then creates the release and attaches the installer, using `RELEASE_NOTES.md` as the notes.
+`.github/workflows/build.yml` builds the Windows installer and two macOS disk images (Apple Silicon and Intel), each on its own GitHub runner. It packages the Python backend with PyInstaller and the desktop shell with electron-builder. To publish a release, bump `version` in `desktop/package.json` and push to `main`. The workflow then creates the release and attaches the installers, using `RELEASE_NOTES.md` as the notes.
 
 ## Notes
 
